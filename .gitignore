@@ -1,6 +1,4 @@
-cd path\to\private-messenger
-@"
-build/
+﻿build/
 .dart_tool/
 .gradle/
 *.iml
@@ -11,4 +9,3 @@ __pycache__/
 *.pyc
 venv/
 .venv/
-"@ | Out-File -Encoding utf8 .gitignore
