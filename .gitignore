@@ -1,0 +1,14 @@
+cd path\to\private-messenger
+@"
+build/
+.dart_tool/
+.gradle/
+*.iml
+.idea/
+android/.gradle/
+android/local.properties
+__pycache__/
+*.pyc
+venv/
+.venv/
+"@ | Out-File -Encoding utf8 .gitignore

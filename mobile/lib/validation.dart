@@ -1,0 +1,67 @@
+/// Input validation + user-id generation shared by the UI and AppState.
+///
+/// ## Why user ids look the way they do
+///
+/// User ids are GENERATED, never user-chosen: a random 20-character token
+/// from [a-z0-9] (~103 bits of entropy) minted at first launch. The id is
+/// the anti-spam/anti-discovery boundary of the whole system — knowing
+/// someone's exact id is the only way to fetch their prekey bundle or
+/// address their relay queue, the server has no search/list endpoint on
+/// purpose, and prekey lookups are rate-limited. Human-friendly naming is
+/// handled by a separate, purely cosmetic display name that never leaves
+/// the device and is never used for lookup or as the queue name.
+///
+/// [validateUserId] still enforces the charset/length invariant wherever
+/// an id crosses a trust boundary (the add-contact field, AppState
+/// .connect) as defense in depth — a stored or pasted id that violates it
+/// is corrupt or hostile, not merely unusual.
+library;
+
+import 'dart:math';
+
+const int generatedUserIdLength = 20;
+const String _idAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+/// Mints a new random user id. ~103 bits of entropy — unguessable, which
+/// is what makes the no-discovery model above hold.
+String generateUserId({Random? random}) {
+  final rng = random ?? Random.secure();
+  return List.generate(
+      generatedUserIdLength, (_) => _idAlphabet[rng.nextInt(_idAlphabet.length)]).join();
+}
+
+final _userIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$');
+
+/// Returns an error message, or null if [id] is a valid user id.
+String? validateUserId(String id) {
+  if (id.isEmpty) return 'User id is required';
+  if (id.length < 2) return 'User id must be at least 2 characters';
+  if (id.length > 64) return 'User id must be at most 64 characters';
+  if (!_userIdPattern.hasMatch(id)) {
+    return 'Only letters, digits, ".", "_", "-" allowed '
+        '(must start with a letter or digit)';
+  }
+  return null;
+}
+
+/// Display names are cosmetic only — shown locally, never sent anywhere,
+/// never used for lookup. Empty is fine.
+String? validateDisplayName(String name) {
+  if (name.length > 32) return 'Display name must be at most 32 characters';
+  return null;
+}
+
+/// Returns an error message, or null if [url] is a usable relay base URL.
+String? validateServerUrl(String url) {
+  if (url.isEmpty) return 'Relay server URL is required';
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !(uri.scheme == 'http' || uri.scheme == 'https') ||
+      uri.host.isEmpty) {
+    return 'Enter a full URL like http://10.0.2.2:8001';
+  }
+  if (uri.hasQuery || uri.hasFragment || uri.path.isNotEmpty && uri.path != '/') {
+    return 'Use just scheme://host:port — no path or query';
+  }
+  return null;
+}

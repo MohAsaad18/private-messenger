@@ -1,0 +1,169 @@
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../crypto/signal_service.dart';
+import '../network/relay_client.dart';
+import '../storage/local_database.dart';
+import '../storage/secure_store.dart';
+import '../validation.dart';
+
+/// App-wide state: owns the SQLCipher database, SignalService, and
+/// RelayClient. UI layers only ever see plaintext through here; everything
+/// that leaves this object toward the network is already encrypted.
+class AppState extends ChangeNotifier {
+  AppState(this._secureStore);
+
+  final SecureStore _secureStore;
+
+  // 'generated_id' (not the legacy 'app.user_id'): ids are minted by the
+  // app, unguessable, and never chosen or edited by the user.
+  static const _kGeneratedId = 'app.generated_id';
+  static const _kDisplayName = 'app.display_name';
+  static const _kServer = 'app.server_url';
+
+  LocalDatabase? _db;
+  SignalService? _signal;
+  RelayClient? _relay;
+
+  String? userId;
+  String displayName = '';
+  String serverUrl = 'http://10.0.2.2:8001';
+  bool get connected => _signal != null;
+  String? lastError;
+
+  /// Loads (or mints on first launch) this device's random user id.
+  /// Falls back to an ephemeral in-memory id if secure storage is
+  /// unavailable (host-side widget tests).
+  Future<String> ensureUserId() async {
+    final existing = userId;
+    if (existing != null) return existing;
+    String id;
+    try {
+      final stored = await _secureStore.readKey(_kGeneratedId);
+      if (stored != null && validateUserId(stored) == null) {
+        id = stored;
+      } else {
+        id = generateUserId();
+        await _secureStore.writeKey(_kGeneratedId, id);
+      }
+    } catch (_) {
+      id = generateUserId();
+    }
+    userId = id;
+    notifyListeners();
+    return id;
+  }
+
+  /// Prefill setup fields from the previous run. Returns nulls when secure
+  /// storage is unavailable (e.g. host-side widget tests).
+  Future<(String?, String?)> savedSettings() async {
+    try {
+      return (
+        await _secureStore.readKey(_kDisplayName),
+        await _secureStore.readKey(_kServer),
+      );
+    } catch (_) {
+      return (null, null);
+    }
+  }
+
+  /// Opens the encrypted DB, initializes Signal state (generating identity
+  /// and prekeys on first run), registers our bundle, and connects the
+  /// relay WebSocket. The user id is the generated one — callers only
+  /// supply the relay URL and the cosmetic display name.
+  ///
+  /// Throws [ArgumentError] on invalid input — the UI validates first, but
+  /// nothing may connect with a bad id/URL even if called directly.
+  Future<void> connect(String server, {String displayName = ''}) async {
+    final user = await ensureUserId();
+    final idError = validateUserId(user);
+    if (idError != null) throw ArgumentError(idError);
+    final urlError = validateServerUrl(server);
+    if (urlError != null) throw ArgumentError(urlError);
+    final nameError = validateDisplayName(displayName.trim());
+    if (nameError != null) throw ArgumentError(nameError);
+
+    lastError = null;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final db = LocalDatabase.open(
+        p.join(docs.path, 'private_messenger.db'),
+        await _secureStore.getOrCreateDbKeyHex(),
+      );
+
+      final signal = SignalService(
+        _secureStore,
+        userId: user,
+        serverUrl: server,
+        storage: db,
+      );
+      await signal.initialize();
+      await signal.uploadPrekeyBundle();
+
+      final relay = RelayClient();
+      final wsBase = server.replaceFirst('http', 'ws');
+      relay.connectMessageRelay(user, wsBase, onMessage: _onIncoming);
+
+      _db = db;
+      _signal = signal;
+      _relay = relay;
+      serverUrl = server;
+      this.displayName = displayName.trim();
+      await _secureStore.writeKey(_kDisplayName, this.displayName);
+      await _secureStore.writeKey(_kServer, server);
+    } catch (e) {
+      lastError = e.toString();
+      rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _onIncoming(String from, String ciphertext) async {
+    final db = _db;
+    final signal = _signal;
+    if (db == null || signal == null) return;
+    try {
+      final plaintext = await signal.decrypt(from, ciphertext);
+      db.addContact(from);
+      db.saveMessage(from, outgoing: false, body: plaintext);
+    } catch (e) {
+      // Undecryptable frame — record the failure instead of crashing.
+      db.addContact(from);
+      db.saveMessage(from,
+          outgoing: false, body: '[undecryptable message: $e]');
+    }
+    notifyListeners();
+  }
+
+  List<String> get contacts => _db?.contacts() ?? const [];
+
+  List<ChatMessage> messagesWith(String peer) =>
+      _db?.messages(peer) ?? const [];
+
+  void addContact(String peer) {
+    _db?.addContact(peer);
+    notifyListeners();
+  }
+
+  Future<void> sendMessage(String peer, String text) async {
+    final signal = _signal;
+    final relay = _relay;
+    final db = _db;
+    if (signal == null || relay == null || db == null) {
+      throw StateError('Not connected');
+    }
+    final envelope = await signal.encrypt(peer, text);
+    relay.sendMessage(peer, envelope);
+    db.saveMessage(peer, outgoing: true, body: text);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _relay?.dispose();
+    _db?.close();
+    super.dispose();
+  }
+}

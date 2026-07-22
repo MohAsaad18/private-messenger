@@ -1,0 +1,42 @@
+name: private_messenger
+description: Privacy-first messaging and calling app.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # E2E encryption — Signal Protocol (X3DH + Double Ratchet)
+  libsignal_protocol_dart: ^0.8.2
+  # Voice calling — WebRTC (DTLS-SRTP encrypted media by default)
+  flutter_webrtc: ^1.5.2
+  # Relay + signaling transport
+  web_socket_channel: ^3.0.1
+  # Prekey bundle upload/fetch (REST endpoints on the relay)
+  http: ^1.2.2
+  # Encrypted local store — sqlite3 3.x builds SQLCipher via its native-assets
+  # hook (see `hooks:` below). Replaces the EOL sqlcipher_flutter_libs.
+  sqlite3: ^3.5.0
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  # Private key storage (Keychain / Keystore backed)
+  flutter_secure_storage: ^9.2.2
+  # State management
+  provider: ^6.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+# Build sqlite3's native library as SQLCipher so PRAGMA key encrypts the DB.
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
+
+flutter:
+  uses-material-design: true
