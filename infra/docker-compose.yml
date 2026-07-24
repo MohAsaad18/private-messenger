@@ -1,0 +1,20 @@
+services:
+  coturn:
+    image: coturn/coturn:4.15.0
+    container_name: private-messenger-coturn
+    restart: unless-stopped
+    volumes:
+      - ./coturn.conf:/etc/coturn/turnserver.conf:ro
+    # Secret stays out of the mounted conf file — injected here from
+    # infra/.env (gitignored), which docker-compose loads automatically
+    # since it's the default env file name in this directory.
+    command:
+      [
+        "-c", "/etc/coturn/turnserver.conf",
+        "--static-auth-secret=${TURN_SECRET}",
+        "--external-ip=${TURN_EXTERNAL_IP}",
+      ]
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49200:49160-49200/udp"

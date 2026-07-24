@@ -10,16 +10,22 @@ Verifies, against a locally running server:
 Run:  python test_relay.py   (server must be up on 127.0.0.1:8000)
 """
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import os
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import websockets
 
-# 8001 by default: 8000 is occupied on this machine by another project.
-BASE_HTTP = os.environ.get("RELAY_HTTP", "http://127.0.0.1:8001")
-BASE_WS = os.environ.get("RELAY_WS", "ws://127.0.0.1:8001")
+# 8765 by default: 8000 is occupied on this machine by another project and
+# 8001 turned out to be blocked as well (WinError 10013).
+BASE_HTTP = os.environ.get("RELAY_HTTP", "http://127.0.0.1:8765")
+BASE_WS = os.environ.get("RELAY_WS", "ws://127.0.0.1:8765")
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -117,6 +123,44 @@ async def test_signaling():
         check("signaling relays ICE candidate", ice["type"] == "ice" and ice["payload"]["candidate"] == "FAKE_ICE")
 
 
+def _read_turn_secret() -> str | None:
+    env_path = Path(__file__).resolve().parents[1] / "infra" / ".env"
+    if not env_path.exists():
+        return None
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("TURN_SECRET="):
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+async def test_turn_credentials():
+    """Verifies /turn_credentials mints a REST-API-style credential that
+    independently recomputing the same HMAC (using the secret straight
+    from infra/.env, not via the server) reproduces exactly — proves the
+    endpoint's crypto is actually correct, not just that some string came
+    back. Skips gracefully if infra/.env (and therefore coturn) isn't set
+    up on this machine."""
+    secret = _read_turn_secret()
+    if secret is None:
+        check("turn_credentials skipped (infra/.env not present)", True)
+        return
+
+    status, body = http_json("GET", "/turn_credentials")
+    check("turn_credentials returns 200 with expected shape",
+          status == 200 and {"username", "credential", "ttl", "port"} <= body.keys())
+
+    expected = base64.b64encode(
+        hmac.new(secret.encode(), body["username"].encode(), hashlib.sha1).digest()
+    ).decode()
+    check("turn_credentials HMAC matches independently-computed value",
+          body["credential"] == expected)
+
+    expiry = int(body["username"].split(":", 1)[0])
+    check("turn_credentials username expiry is in the future",
+          expiry > int(time.time()))
+
+
 async def test_rate_limit():
     """Hammer /prekey_bundle until the per-IP limiter kicks in.
     NOTE: runs last on purpose — it exhausts this IP's prekey_bundle
@@ -139,6 +183,7 @@ async def main():
     await test_relay_online()
     await test_relay_offline_queue()
     await test_signaling()
+    await test_turn_credentials()
     await test_rate_limit()
 
     failed = [n for n, r in results if r == FAIL]

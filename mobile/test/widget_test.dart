@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:private_messenger/calling/webrtc_service.dart';
 import 'package:private_messenger/main.dart';
 import 'package:private_messenger/state/app_state.dart';
+import 'package:private_messenger/state/call_manager.dart';
 import 'package:private_messenger/storage/secure_store.dart';
+import 'package:private_messenger/theme/theme_mode_controller.dart';
 import 'package:private_messenger/validation.dart';
 
 void main() {
@@ -38,17 +41,25 @@ void main() {
     });
   });
 
-  Widget app() => ChangeNotifierProvider(
-        create: (_) => AppState(SecureStore()),
-        child: const PrivateMessengerApp(),
-      );
+  Widget app() {
+    final callManager = CallManager(WebRTCService());
+    final secureStore = SecureStore();
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AppState(secureStore, callManager)),
+        ChangeNotifierProvider.value(value: callManager),
+        ChangeNotifierProvider(create: (_) => ThemeModeController(secureStore)..load()),
+      ],
+      child: const PrivateMessengerApp(),
+    );
+  }
 
   testWidgets('setup screen shows a generated id, not an id input',
       (tester) async {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle(); // ensureUserId + savedSettings are async
 
-    expect(find.text('Private Messenger — setup'), findsOneWidget);
+    expect(find.text('Welcome to Amaan'), findsOneWidget);
     expect(find.text('Your id'), findsOneWidget);
 
     // The rendered id is a valid generated token…
@@ -76,7 +87,7 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('Enter a full URL'), findsOneWidget);
-    expect(find.text('Private Messenger — setup'), findsOneWidget);
+    expect(find.text('Welcome to Amaan'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 

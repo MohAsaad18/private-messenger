@@ -8,7 +8,7 @@
 /// plaintext).
 ///
 /// Prerequisite: the backend running locally, e.g.
-///   cd backend; .venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8001
+///   cd backend; .venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8765
 /// Override the default endpoint with:  RELAY_HTTP / RELAY_WS env vars.
 ///
 /// Run:  flutter test test/e2e/signal_round_trip_test.dart
@@ -28,8 +28,8 @@ import 'package:private_messenger/storage/protocol_storage.dart';
 import 'package:private_messenger/storage/secure_store.dart';
 
 final String httpBase =
-    Platform.environment['RELAY_HTTP'] ?? 'http://127.0.0.1:8001';
-final String wsBase = Platform.environment['RELAY_WS'] ?? 'ws://127.0.0.1:8001';
+    Platform.environment['RELAY_HTTP'] ?? 'http://127.0.0.1:8765';
+final String wsBase = Platform.environment['RELAY_WS'] ?? 'ws://127.0.0.1:8765';
 
 /// Test double for the Keychain/Keystore-backed store — the only piece of
 /// SignalService that needs a device. Keys never touch disk here.

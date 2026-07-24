@@ -32,7 +32,7 @@ class SignalService {
   final ProtocolStorage _storage;
   final String userId;
 
-  /// Base HTTP URL of the relay, e.g. http://10.0.2.2:8001 from the
+  /// Base HTTP URL of the relay, e.g. http://10.0.2.2:8765 from the
   /// Android emulator (10.0.2.2 = host machine's localhost).
   final String serverUrl;
 

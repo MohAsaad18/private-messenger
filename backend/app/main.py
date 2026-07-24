@@ -5,14 +5,52 @@ Hard rule: this server never sees plaintext message content or call media.
 It stores public keys, relays opaque encrypted blobs, and relays WebRTC
 signaling (SDP/ICE) for call setup. Nothing more.
 """
+import base64
+import hashlib
+import hmac
+import os
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+
+def _load_turn_secret_from_infra_env() -> None:
+    """No python-dotenv dependency for one value: if TURN_SECRET isn't
+    already in the environment, pull it straight from infra/.env so
+    running `uvicorn app.main:app` from backend/ just works once `docker
+    compose up` has been run in infra/ — nothing extra to remember to
+    export."""
+    if os.environ.get("TURN_SECRET"):
+        return
+    env_path = Path(__file__).resolve().parents[2] / "infra" / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        if key.strip() == "TURN_SECRET":
+            os.environ["TURN_SECRET"] = value.strip()
+            break
+
+
+_load_turn_secret_from_infra_env()
+
 app = FastAPI(title="Private Messenger Relay")
+
+# TURN REST API credentials (coturn's --use-auth-secret mode — see
+# infra/coturn.conf and infra/docker-compose.yml). This secret must match
+# TURN_SECRET in infra/.env exactly; it never leaves this server, only the
+# short-lived HMAC credentials it derives do.
+TURN_SECRET = os.environ.get("TURN_SECRET", "")
+TURN_REALM = os.environ.get("TURN_REALM", "private-messenger.local")
+TURN_PORT = int(os.environ.get("TURN_PORT", "3478"))
+TURN_CRED_TTL_SECONDS = 3600
 
 
 class RateLimiter:
@@ -43,6 +81,7 @@ class RateLimiter:
 
 register_limiter = RateLimiter(max_requests=30)
 bundle_limiter = RateLimiter(max_requests=30)
+turn_limiter = RateLimiter(max_requests=30)
 
 
 def _client_ip(request: Request) -> str:
@@ -104,6 +143,32 @@ def get_prekey_bundle(user_id: str, request: Request):
     pool = bundle["one_time_prekeys"]
     response["one_time_prekey"] = pool.pop(0) if pool else None
     return response
+
+
+@app.get("/turn_credentials")
+def get_turn_credentials(request: Request):
+    """Mints short-lived TURN credentials via the standard TURN REST API
+    convention that coturn's --use-auth-secret mode expects: username is
+    "<expiry-unix-ts>:<opaque-id>", credential is
+    base64(HMAC-SHA1(shared_secret, username)). The shared secret itself
+    never leaves this process — only the derived, time-limited credential
+    does. If no TURN_SECRET is configured (coturn isn't running), returns
+    503 so callers fall back to STUN-only rather than erroring out the
+    whole call."""
+    if not turn_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+    if not TURN_SECRET:
+        raise HTTPException(503, "TURN not configured")
+    username = f"{int(time.time()) + TURN_CRED_TTL_SECONDS}:private-messenger"
+    credential = base64.b64encode(
+        hmac.new(TURN_SECRET.encode(), username.encode(), hashlib.sha1).digest()
+    ).decode()
+    return {
+        "username": username,
+        "credential": credential,
+        "ttl": TURN_CRED_TTL_SECONDS,
+        "port": TURN_PORT,
+    }
 
 
 @app.websocket("/ws/relay/{user_id}")

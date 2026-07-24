@@ -58,7 +58,7 @@ String? validateServerUrl(String url) {
   if (uri == null ||
       !(uri.scheme == 'http' || uri.scheme == 'https') ||
       uri.host.isEmpty) {
-    return 'Enter a full URL like http://10.0.2.2:8001';
+    return 'Enter a full URL like http://10.0.2.2:8765';
   }
   if (uri.hasQuery || uri.hasFragment || uri.path.isNotEmpty && uri.path != '/') {
     return 'Use just scheme://host:port — no path or query';

@@ -96,11 +96,14 @@ private-messenger/
 - Local encrypted storage (SQLCipher)
 - Offline queue + delivery/read receipts
 
-**Phase 3 — Voice calling (weeks 9–13)**
-- Integrate `flutter_webrtc`
-- Call signaling over existing WebSocket
-- Set up coturn (STUN/TURN)
-- Test NAT traversal across real networks (not just same-WiFi)
+**Phase 3 — Voice calling (weeks 9–13)** — done
+- Integrate `flutter_webrtc` ✓
+- Call signaling over existing WebSocket ✓
+- Set up coturn (STUN/TURN) ✓ — Docker Compose, see infra/ and README
+- Test NAT traversal across real networks (not just same-WiFi) — still
+  open: verified on same-LAN (two emulators) plus coturn's relay
+  allocation directly (turnutils_uclient); a call across genuinely
+  different networks (e.g. cellular vs WiFi) hasn't been tried yet
 
 **Phase 4 — Hardening (weeks 14–16)**
 - Security review: confirm server truly can't read messages/calls (test by inspecting DB + logs)
@@ -109,5 +112,9 @@ private-messenger/
 
 ## Known hard parts (budget extra time here)
 - Multi-device support (same account, multiple phones) — Signal's hardest problem, consider deferring to v2
-- TURN relay cost/hosting if you scale beyond testing
+- TURN relay cost/hosting if you scale beyond testing — local/LAN dev
+  setup is done (infra/, Docker Compose, see README); this item now
+  means specifically public-internet hosting economics (bandwidth cost
+  of a TURN relay scales with how often direct P2P fails) and a real TLS
+  cert / public IP for the coturn instance, not "get TURN working" itself
 - Key verification UX (safety numbers) so users can confirm they're not being MITM'd

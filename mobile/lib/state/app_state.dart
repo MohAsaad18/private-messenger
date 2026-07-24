@@ -3,18 +3,21 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../crypto/signal_service.dart';
+import '../messaging/wire_payload.dart';
 import '../network/relay_client.dart';
 import '../storage/local_database.dart';
 import '../storage/secure_store.dart';
 import '../validation.dart';
+import 'call_manager.dart';
 
 /// App-wide state: owns the SQLCipher database, SignalService, and
 /// RelayClient. UI layers only ever see plaintext through here; everything
 /// that leaves this object toward the network is already encrypted.
 class AppState extends ChangeNotifier {
-  AppState(this._secureStore);
+  AppState(this._secureStore, this._callManager);
 
   final SecureStore _secureStore;
+  final CallManager _callManager;
 
   // 'generated_id' (not the legacy 'app.user_id'): ids are minted by the
   // app, unguessable, and never chosen or edited by the user.
@@ -28,7 +31,7 @@ class AppState extends ChangeNotifier {
 
   String? userId;
   String displayName = '';
-  String serverUrl = 'http://10.0.2.2:8001';
+  String serverUrl = 'http://10.0.2.2:8765';
   bool get connected => _signal != null;
   String? lastError;
 
@@ -104,6 +107,8 @@ class AppState extends ChangeNotifier {
       final relay = RelayClient();
       final wsBase = server.replaceFirst('http', 'ws');
       relay.connectMessageRelay(user, wsBase, onMessage: _onIncoming);
+      relay.connectSignaling(user, wsBase, onSignal: _callManager.handleSignal);
+      _callManager.bind(relay, server);
 
       _db = db;
       _signal = signal;
@@ -120,14 +125,37 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Peer whose ChatScreen is currently open (null when none). Incoming
+  /// messages from this peer are acknowledged as read immediately.
+  String? _activeChatPeer;
+
   Future<void> _onIncoming(String from, String ciphertext) async {
     final db = _db;
     final signal = _signal;
     if (db == null || signal == null) return;
     try {
       final plaintext = await signal.decrypt(from, ciphertext);
-      db.addContact(from);
-      db.saveMessage(from, outgoing: false, body: plaintext);
+      final payload = WirePayload.decode(plaintext);
+      switch (payload.kind) {
+        case WireKind.chat:
+          db.addContact(from);
+          db.saveMessage(from,
+              outgoing: false, body: payload.text ?? '', msgId: payload.id);
+          // Receipts are E2E-encrypted like everything else. Read implies
+          // delivered on the sender side, so an open chat sends only read.
+          if (payload.id != null) {
+            if (_activeChatPeer == from) {
+              await _sendReceipt(from, WirePayload.read([payload.id!]));
+              db.markReadReceiptsSent([payload.id!]);
+            } else {
+              await _sendReceipt(from, WirePayload.delivered([payload.id!]));
+            }
+          }
+        case WireKind.delivered:
+          db.applyReceipt(payload.ids, MessageStatus.delivered);
+        case WireKind.read:
+          db.applyReceipt(payload.ids, MessageStatus.read);
+      }
     } catch (e) {
       // Undecryptable frame — record the failure instead of crashing.
       db.addContact(from);
@@ -137,10 +165,43 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _sendReceipt(String peer, WirePayload receipt) async {
+    final signal = _signal;
+    final relay = _relay;
+    if (signal == null || relay == null) return;
+    try {
+      relay.sendMessage(peer, await signal.encrypt(peer, receipt.encode()));
+    } catch (_) {
+      // Receipt delivery is best-effort; never let it break message flow.
+    }
+  }
+
+  /// ChatScreen lifecycle: while a chat is open, its incoming messages are
+  /// acknowledged as read (including anything received while it was closed).
+  Future<void> openChat(String peer) async {
+    _activeChatPeer = peer;
+    final db = _db;
+    if (db == null) return;
+    final pending = db.pendingReadReceiptIds(peer);
+    if (pending.isNotEmpty) {
+      await _sendReceipt(peer, WirePayload.read(pending));
+      db.markReadReceiptsSent(pending);
+    }
+  }
+
+  void closeChat(String peer) {
+    if (_activeChatPeer == peer) _activeChatPeer = null;
+  }
+
   List<String> get contacts => _db?.contacts() ?? const [];
 
   List<ChatMessage> messagesWith(String peer) =>
       _db?.messages(peer) ?? const [];
+
+  /// Incoming messages from [peer] we haven't yet acknowledged as read
+  /// (i.e. arrived while their chat wasn't open) — used for the contacts
+  /// list's unread badge.
+  int unreadCount(String peer) => _db?.pendingReadReceiptIds(peer).length ?? 0;
 
   void addContact(String peer) {
     _db?.addContact(peer);
@@ -154,9 +215,10 @@ class AppState extends ChangeNotifier {
     if (signal == null || relay == null || db == null) {
       throw StateError('Not connected');
     }
-    final envelope = await signal.encrypt(peer, text);
+    final payload = WirePayload.chat(text);
+    final envelope = await signal.encrypt(peer, payload.encode());
     relay.sendMessage(peer, envelope);
-    db.saveMessage(peer, outgoing: true, body: text);
+    db.saveMessage(peer, outgoing: true, body: text, msgId: payload.id);
     notifyListeners();
   }
 

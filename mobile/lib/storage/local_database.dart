@@ -42,10 +42,30 @@ class LocalDatabase implements ProtocolStorage {
         peer TEXT NOT NULL,
         outgoing INTEGER NOT NULL,
         body TEXT NOT NULL,
-        ts INTEGER NOT NULL);
+        ts INTEGER NOT NULL,
+        msg_id TEXT,
+        status INTEGER NOT NULL DEFAULT 0,
+        read_receipt_sent INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS idx_messages_peer ON messages (peer, id);
     ''');
+    _migrate(db);
     return LocalDatabase._(db);
+  }
+
+  /// Adds receipt columns to databases created before receipts existed.
+  /// (ADD COLUMN throws if the column is already there — ignore.)
+  static void _migrate(Database db) {
+    for (final ddl in [
+      'ALTER TABLE messages ADD COLUMN msg_id TEXT',
+      'ALTER TABLE messages ADD COLUMN status INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE messages ADD COLUMN read_receipt_sent INTEGER NOT NULL DEFAULT 0',
+    ]) {
+      try {
+        db.execute(ddl);
+      } on SqliteException {
+        // column already exists
+      }
+    }
   }
 
   /// In-memory variant (still real sqlite) — used by tests when the native
@@ -66,7 +86,10 @@ class LocalDatabase implements ProtocolStorage {
         CREATE TABLE messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           peer TEXT NOT NULL, outgoing INTEGER NOT NULL,
-          body TEXT NOT NULL, ts INTEGER NOT NULL);
+          body TEXT NOT NULL, ts INTEGER NOT NULL,
+          msg_id TEXT,
+          status INTEGER NOT NULL DEFAULT 0,
+          read_receipt_sent INTEGER NOT NULL DEFAULT 0);
       ''');
   }
 
@@ -168,29 +191,81 @@ class LocalDatabase implements ProtocolStorage {
   void addContact(String userId) => _db.execute(
       'INSERT OR IGNORE INTO contacts (user_id) VALUES (?)', [userId]);
 
-  void saveMessage(String peer, {required bool outgoing, required String body}) =>
+  void saveMessage(String peer,
+          {required bool outgoing, required String body, String? msgId}) =>
       _db.execute(
-          'INSERT INTO messages (peer, outgoing, body, ts) VALUES (?, ?, ?, ?)',
-          [peer, outgoing ? 1 : 0, body, DateTime.now().millisecondsSinceEpoch]);
+          'INSERT INTO messages (peer, outgoing, body, ts, msg_id) '
+          'VALUES (?, ?, ?, ?, ?)',
+          [
+            peer,
+            outgoing ? 1 : 0,
+            body,
+            DateTime.now().millisecondsSinceEpoch,
+            msgId,
+          ]);
+
+  /// Applies a delivered/read receipt to our OUTGOING messages. Status only
+  /// moves forward (sent -> delivered -> read) — a late "delivered" can't
+  /// downgrade an already-read message.
+  void applyReceipt(List<String> msgIds, MessageStatus status) {
+    if (msgIds.isEmpty) return;
+    final marks = List.filled(msgIds.length, '?').join(',');
+    _db.execute(
+        'UPDATE messages SET status = max(status, ?) '
+        'WHERE outgoing = 1 AND msg_id IN ($marks)',
+        [status.index, ...msgIds]);
+  }
+
+  /// Incoming chat-message ids from [peer] that we have not yet sent a
+  /// read receipt for.
+  List<String> pendingReadReceiptIds(String peer) => [
+        for (final row in _db.select(
+            'SELECT msg_id FROM messages WHERE peer = ? AND outgoing = 0 '
+            'AND read_receipt_sent = 0 AND msg_id IS NOT NULL',
+            [peer]))
+          row['msg_id'] as String,
+      ];
+
+  void markReadReceiptsSent(List<String> msgIds) {
+    if (msgIds.isEmpty) return;
+    final marks = List.filled(msgIds.length, '?').join(',');
+    _db.execute(
+        'UPDATE messages SET read_receipt_sent = 1 WHERE msg_id IN ($marks)',
+        msgIds);
+  }
 
   List<ChatMessage> messages(String peer) => [
         for (final row in _db.select(
-            'SELECT outgoing, body, ts FROM messages WHERE peer = ? ORDER BY id',
+            'SELECT outgoing, body, ts, msg_id, status FROM messages '
+            'WHERE peer = ? ORDER BY id',
             [peer]))
           ChatMessage(
             outgoing: (row['outgoing'] as int) == 1,
             body: row['body'] as String,
             timestamp:
                 DateTime.fromMillisecondsSinceEpoch(row['ts'] as int),
+            msgId: row['msg_id'] as String?,
+            status: MessageStatus.values[row['status'] as int],
           ),
       ];
 }
 
+/// Delivery state of an OUTGOING message (meaningless for incoming ones).
+/// Index order matters: receipts only ever move status forward.
+enum MessageStatus { sent, delivered, read }
+
 class ChatMessage {
-  const ChatMessage(
-      {required this.outgoing, required this.body, required this.timestamp});
+  const ChatMessage({
+    required this.outgoing,
+    required this.body,
+    required this.timestamp,
+    this.msgId,
+    this.status = MessageStatus.sent,
+  });
 
   final bool outgoing;
   final String body;
   final DateTime timestamp;
+  final String? msgId;
+  final MessageStatus status;
 }

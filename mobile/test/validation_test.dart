@@ -62,13 +62,13 @@ void main() {
 
   group('validateServerUrl', () {
     test('accepts http/https base URLs', () {
-      expect(validateServerUrl('http://10.0.2.2:8001'), isNull);
+      expect(validateServerUrl('http://10.0.2.2:8765'), isNull);
       expect(validateServerUrl('https://relay.example.com'), isNull);
     });
 
     test('rejects empty, other schemes, missing host, paths', () {
       expect(validateServerUrl(''), isNotNull);
-      expect(validateServerUrl('ws://10.0.2.2:8001'), isNotNull);
+      expect(validateServerUrl('ws://10.0.2.2:8765'), isNotNull);
       expect(validateServerUrl('not a url'), isNotNull);
       expect(validateServerUrl('http://'), isNotNull);
       expect(validateServerUrl('http://host:8001/api?x=1'), isNotNull);

@@ -1,4 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only declared in the debug-only manifest before now (Flutter's dev
+         tooling needs it there for hot reload) — needed here too, for real,
+         since every network call (relay, signaling, STUN) needs it in a
+         release build. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Voice calling (Phase 3): mic access, and audio-routing/network-state
+         info flutter_webrtc's native layer uses for call setup. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
         android:label="private_messenger"
         android:name="${applicationName}"

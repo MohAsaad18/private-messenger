@@ -4,16 +4,21 @@
 ///
 ///   $env:PEER_BOB='1'; flutter test test/e2e/peer_bob_driver_test.dart
 ///
-/// Bob registers his prekey bundle, waits for the first message from the
-/// phone (default peer id: phone-alice), replies once, then echoes any
-/// further messages for the rest of the window.
+/// Bob registers his prekey bundle and, for every chat message received:
+/// immediately sends a "delivered" receipt (as a real client would on
+/// message arrival), waits READ_DELAY_MS (default 4s, long enough to
+/// screenshot the "delivered" tick on the phone before it flips to
+/// "read"), then sends a "read" receipt and a reply — so the phone's
+/// ticks are driven by an actual peer, not simulated locally. Any
+/// delivered/read receipts BOB receives (for his own reply) are logged —
+/// that direction is exercised automatically by the phone's own AppState.
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/messaging/wire_payload.dart';
 
 import 'signal_round_trip_test.dart' show TestClient, httpBase, wsBase;
 
@@ -22,13 +27,27 @@ void main() {
   final window = Duration(
       seconds: int.tryParse(Platform.environment['PEER_BOB_WINDOW'] ?? '') ??
           180);
+  final readDelay = Duration(
+      milliseconds:
+          int.tryParse(Platform.environment['READ_DELAY_MS'] ?? '') ?? 4000);
 
   test('desktop-bob peer driver', () async {
-    final bob = TestClient('desktop-bob');
+    // Override with PEER_BOB_ID for a rerun against a phone that already
+    // holds a persistent session with the default id (a fresh TestClient
+    // has no session history, so the phone's next message — encrypted
+    // against the OLD session — would fail with NoSessionException).
+    final bobId = Platform.environment['PEER_BOB_ID'] ?? 'desktop-bob';
+    final bob = TestClient(bobId);
     addTearDown(bob.dispose);
     await bob.start();
-    stdout.writeln('[peer] desktop-bob registered at $httpBase / $wsBase; '
+    stdout.writeln('[peer] $bobId registered at $httpBase / $wsBase; '
         'waiting ${window.inSeconds}s for messages…');
+
+    Future<void> sendReceipt(String to, WirePayload receipt, String label) async {
+      final envelope = await bob.signal.encrypt(to, receipt.encode());
+      bob.relay.sendMessage(to, envelope);
+      stdout.writeln('[peer] sent $label receipt for ${receipt.ids} to $to');
+    }
 
     final deadline = DateTime.now().add(window);
     var received = 0;
@@ -42,20 +61,37 @@ void main() {
       }
       final (from, ciphertext) = frame;
       final plaintext = await bob.signal.decrypt(from, ciphertext);
-      received++;
-      stdout.writeln('[peer] #$received from $from: "$plaintext"');
+      final payload = WirePayload.decode(plaintext);
 
-      final reply = received == 1
-          ? 'desktop-bob here — got your message: "$plaintext"'
-          : 'echo #$received: $plaintext';
-      final envelope = await bob.signal.encrypt(from, reply);
-      stdout.writeln(
-          '[peer] replying (type ${jsonDecode(envelope)['type']}): "$reply"');
-      bob.relay.sendMessage(from, envelope);
+      switch (payload.kind) {
+        case WireKind.chat:
+          received++;
+          final id = payload.id;
+          stdout.writeln(
+              '[peer] #$received from $from: "${payload.text}" (id=$id)');
+          if (id != null) {
+            await sendReceipt(from, WirePayload.delivered([id]), 'delivered');
+            unawaited(Future.delayed(readDelay, () async {
+              await sendReceipt(from, WirePayload.read([id]), 'read');
+              final reply = received == 1
+                  ? 'desktop-bob here — got your message: "${payload.text}"'
+                  : 'echo #$received: ${payload.text}';
+              final envelope = await bob.signal.encrypt(from, WirePayload.chat(reply).encode());
+              bob.relay.sendMessage(from, envelope);
+              stdout.writeln('[peer] replied: "$reply"');
+            }));
+          }
+        case WireKind.delivered:
+          stdout.writeln('[peer] phone marked ${payload.ids} DELIVERED (our message)');
+        case WireKind.read:
+          stdout.writeln('[peer] phone marked ${payload.ids} READ (our message)');
+      }
     }
 
     expect(received, greaterThan(0),
         reason: 'expected at least one message from the phone within the window');
+    // Let any pending delayed receipt/reply futures finish before teardown.
+    await Future.delayed(readDelay + const Duration(seconds: 1));
   },
       skip: enabled ? false : 'manual peer driver — set PEER_BOB=1 to run',
       timeout: const Timeout(Duration(minutes: 10)));
