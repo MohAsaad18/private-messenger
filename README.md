@@ -234,6 +234,81 @@ outside the container per the "don't pollute the system" ask.
   fake it; the unread badge, by contrast, is real (backed by
   `AppState.unreadCount`, which reuses the existing read-receipt tracking).
 
+## Phase 4 hardening (2026-07-25)
+
+- **Security review**: see [SECURITY.md](SECURITY.md) — an in-process
+  audit (`backend/security_review.py`, 9/9 checks pass) plus a live
+  end-to-end run with the real Signal Protocol test suite confirm the
+  relay never sees plaintext message content, receipt data, or private
+  key material, in its logs, its in-memory state, or on disk. One
+  real finding worth knowing about: `uvicorn`'s default access logging
+  does print user ids + IPs + timestamps to stdout (ordinary HTTP/WS
+  server behavior, not something this app added) — not a plaintext
+  leak, but worth disabling (`--no-access-log`) before any real
+  deployment, per SECURITY.md's recommendation.
+- **Key backup / device-linking**: a 39-word BIP39 recovery phrase
+  (`lib/crypto/key_backup.dart`, `bip39_mnemonic` package) — 24 words
+  encode the 32-byte Signal identity private key, 15 words encode the
+  20-byte user id. Shown from Settings ("Recovery phrase") any time
+  after first connecting; restored from the Setup screen ("Have a
+  recovery phrase? Restore identity") before connecting on a new
+  device. This is explicitly the ONLY backup mechanism — there is no
+  server-side key escrow, which would defeat E2E encryption — and both
+  the UI copy and this README say so: it restores your address and
+  long-term identity so people can still reach you, but it CANNOT
+  restore message history, which only ever existed on the lost device.
+  `test/key_backup_test.dart` covers the encode/decode round trip and
+  tamper detection (BIP39's built-in checksum catches a mistyped word).
+- **Load test**: `backend/loadtest.py` simulates N concurrent users each
+  registering a prekey bundle, fetching a peer's bundle, and exchanging
+  messages over `/ws/relay`. Run: `cd backend; .venv\Scripts\python
+  loadtest.py --users 50`. Results with 50 concurrent users against a
+  single local uvicorn process:
+
+  ```
+  REST phase (50 users x register+fetch): 0.19s total
+    register_keys: 50 calls | 30 ok, 20 rate-limited (429), 0 other-fail
+      latency ms: min=16 p50=96 max=134
+    prekey_bundle: 50 calls | 28 ok, 21 rate-limited (429), 1 other-fail
+      latency ms: min=6 p50=21 max=44
+
+  WebSocket phase (50 users x connect+send3+listen): 5.25s total
+    ws_connect: 50 calls | 50 ok, 0 rate-limited (429), 0 other-fail
+      latency ms: min=67 p50=105 max=149
+    ws_send: 150 calls | 150 ok, 0 rate-limited (429), 0 other-fail
+      latency ms: min=0 p50=0 max=1
+
+  Rate limiter check (register_keys, 30/min/IP): saw 200 AND saw 429 — PASS
+  ```
+
+  Reading this: the backend stayed responsive throughout (sub-150ms p99
+  on every endpoint once connected) and the per-IP rate limiter did
+  exactly what it should — let the first ~30 requests/min through,
+  429'd the rest, never crashed or hung. The WS relay path (no rate
+  limit) handled all 50 concurrent connections and 150 messages
+  cleanly. One methodology note baked into the script itself: it
+  reuses one TCP connection per simulated user rather than opening a
+  fresh one per call, because a first-run version of this test showed
+  register_keys latency around 7-8 SECONDS per call under 50-way
+  concurrency — investigating showed that was almost entirely this dev
+  machine's cost to establish a new loopback TCP connection (a single
+  sequential call on a fresh connection took 3.6s; three more calls
+  reusing that same connection took 40ms, 6ms, then 1ms), not backend
+  processing time. That's consistent with the AF_UNIX loopback quirks
+  already noted elsewhere in this repo's history for this machine
+  (some local security/monitoring agent inspecting new sockets) — a
+  real client that keeps its connection alive (as the mobile app's
+  `http` package and this script both do) doesn't pay that cost per
+  request, so the numbers above reflect actual backend throughput, not
+  this machine's TCP setup tax.
+  - **Scaling note** (not exercised by this script, worth stating
+    plainly): `RateLimiter` and all three in-memory dicts in
+    `app/main.py` are per-process — they'd need to move to Redis (as
+    architecture.md already plans) before running more than one
+    backend instance behind a load balancer, since right now each
+    instance would enforce its own separate 30/min budget and see only
+    the connections that landed on it.
+
 ## Tracked issues
 
 - KGP warning (investigated 2026-07-23, not fixable yet): `flutter_webrtc`

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/theme_mode_controller.dart';
+import 'recovery_phrase_screen.dart';
 
 /// Manual light/dark override, persisted via [ThemeModeController]. The
 /// pill toggle mirrors `.toggle`/`.toggle-dot` in
@@ -47,6 +48,28 @@ class SettingsScreen extends StatelessWidget {
             isDark: isDark,
             onChanged: (dark) =>
                 controller.setMode(dark ? ThemeMode.dark : ThemeMode.light),
+          ),
+          const SizedBox(height: 28),
+          Text('Backup', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.key_outlined, color: c.gold),
+              title: const Text('Recovery phrase'),
+              subtitle: const Text('The only way to restore your identity on a new device'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RecoveryPhraseScreen()),
+              ),
+            ),
           ),
         ],
       ),

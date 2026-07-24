@@ -41,8 +41,12 @@ class SignalService {
   static const int _signedPreKeyId = 0;
   static const int _preKeyCount = 100;
 
-  static const _kIdentityKeyPair = 'signal.identity_key_pair';
-  static const _kRegistrationId = 'signal.registration_id';
+  /// Public so key_backup.dart's restore flow can write directly into
+  /// SecureStore under the same keys this class reads on [initialize] —
+  /// that's what makes a restored identity "just work" on next connect,
+  /// with no separate restore-aware code path inside SignalService itself.
+  static const kIdentityKeyPairKey = 'signal.identity_key_pair';
+  static const kRegistrationIdKey = 'signal.registration_id';
 
   late IdentityKeyPair _identityKeyPair;
   late int _registrationId;
@@ -61,8 +65,8 @@ class SignalService {
   /// Later launches: load all of it back — sessions established before a
   /// restart keep working.
   Future<void> initialize() async {
-    final storedIdentity = await _secureStore.readKey(_kIdentityKeyPair);
-    final storedRegId = await _secureStore.readKey(_kRegistrationId);
+    final storedIdentity = await _secureStore.readKey(kIdentityKeyPairKey);
+    final storedRegId = await _secureStore.readKey(kRegistrationIdKey);
 
     if (storedIdentity != null && storedRegId != null) {
       _identityKeyPair =
@@ -73,8 +77,8 @@ class SignalService {
       _registrationId = generateRegistrationId(false);
       // Private identity key never leaves the device.
       await _secureStore.writeKey(
-          _kIdentityKeyPair, base64Encode(_identityKeyPair.serialize()));
-      await _secureStore.writeKey(_kRegistrationId, _registrationId.toString());
+          kIdentityKeyPairKey, base64Encode(_identityKeyPair.serialize()));
+      await _secureStore.writeKey(kRegistrationIdKey, _registrationId.toString());
     }
 
     _sessionStore = PersistentSessionStore(_storage);

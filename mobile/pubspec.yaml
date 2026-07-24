@@ -28,6 +28,7 @@ dependencies:
   provider: ^6.1.2
   # Design system type (Cairo display / Inter body / IBM Plex Mono utility)
   google_fonts: ^6.2.1
+  bip39_mnemonic: ^4.0.1
 
 dev_dependencies:
   flutter_test:

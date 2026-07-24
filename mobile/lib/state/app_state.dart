@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../crypto/key_backup.dart';
 import '../crypto/signal_service.dart';
 import '../messaging/wire_payload.dart';
 import '../network/relay_client.dart';
@@ -69,6 +73,61 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       return (null, null);
     }
+  }
+
+  /// Builds this device's recovery phrase from whatever identity is
+  /// currently in SecureStore. Available any time after the first
+  /// successful [connect] (that's when the identity key pair first gets
+  /// generated) — does not require an active connection.
+  ///
+  /// This is the ONLY backup mechanism: there is no server-side copy of
+  /// this key, by design (see SECURITY.md / architecture.md). It restores
+  /// this device's address (user id) and long-term identity key on a new
+  /// device — it does NOT and CANNOT restore message history, which only
+  /// ever existed locally on this device.
+  Future<String> exportRecoveryPhrase() async {
+    final stored = await _secureStore.readKey(SignalService.kIdentityKeyPairKey);
+    final uid = userId;
+    if (stored == null || uid == null) {
+      throw StateError('No identity yet — connect at least once first');
+    }
+    final identityKeyPair = IdentityKeyPair.fromSerialized(base64Decode(stored));
+    return KeyBackup.encode(
+      identityPrivateKey:
+          Uint8List.fromList(identityKeyPair.getPrivateKey().serialize()),
+      userId: uid,
+    );
+  }
+
+  /// Restores a user id + identity key pair from a recovery phrase, for
+  /// setting up a new device after losing the old one. Writes directly
+  /// into SecureStore under the same keys SignalService.initialize()
+  /// already reads on first connect — so the very next [connect] call
+  /// picks up the restored identity transparently, no separate
+  /// "restore mode" needed anywhere else.
+  ///
+  /// Meant to be called from the Setup screen BEFORE the first [connect].
+  /// A fresh registration id and prekeys are generated as usual (those
+  /// always rotate) — only the long-term identity key and address survive
+  /// the restore. Throws [FormatException] on a malformed phrase.
+  Future<void> restoreFromRecoveryPhrase(String phrase) async {
+    final decoded = KeyBackup.decode(phrase);
+    final idError = validateUserId(decoded.userId);
+    if (idError != null) {
+      throw FormatException('Recovery phrase decoded to an invalid id: $idError');
+    }
+
+    final keyPair = Curve.generateKeyPairFromPrivate(decoded.identityPrivateKey);
+    final identityKeyPair = IdentityKeyPair(IdentityKey(keyPair.publicKey), keyPair.privateKey);
+
+    await _secureStore.writeKey(
+        SignalService.kIdentityKeyPairKey, base64Encode(identityKeyPair.serialize()));
+    await _secureStore.writeKey(
+        SignalService.kRegistrationIdKey, generateRegistrationId(false).toString());
+    await _secureStore.writeKey(_kGeneratedId, decoded.userId);
+
+    userId = decoded.userId;
+    notifyListeners();
   }
 
   /// Opens the encrypted DB, initializes Signal state (generating identity

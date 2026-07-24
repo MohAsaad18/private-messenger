@@ -2,3 +2,6 @@ fastapi==0.115.0
 uvicorn[standard]==0.30.6
 websockets==13.1
 pydantic==2.13.4
+# Test-only: test_relay.py uses websockets directly (above); httpx backs
+# FastAPI's TestClient, used by security_review.py's in-process audit.
+httpx==0.28.1
