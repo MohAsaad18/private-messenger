@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
@@ -68,8 +69,9 @@ class _SetupScreenState extends State<SetupScreen> {
   Future<void> _copyId(String id) async {
     await Clipboard.setData(ClipboardData(text: id));
     if (mounted) {
+      final loc = AppLocalizations.of(context)!;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Id copied')));
+          .showSnackBar(SnackBar(content: Text(loc.setupIdCopiedSnackbar)));
     }
   }
 
@@ -77,6 +79,7 @@ class _SetupScreenState extends State<SetupScreen> {
   Widget build(BuildContext context) {
     final userId = context.watch<AppState>().userId;
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
 
     return Scaffold(
       body: SafeArea(
@@ -93,7 +96,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 const Center(child: AmaanWordmark(fontSize: 30)),
                 const SizedBox(height: 12),
                 Text(
-                  'Welcome to Amaan',
+                  loc.setupWelcomeHeadline,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
@@ -107,18 +110,19 @@ class _SetupScreenState extends State<SetupScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('Your id', style: Theme.of(context).textTheme.labelLarge),
+                      Text(loc.setupYourId, style: Theme.of(context).textTheme.labelLarge),
                       const SizedBox(height: 4),
                       Row(
                         children: [
                           Expanded(
                             child: SelectableText(
-                              userId ?? 'generating…',
+                              userId ?? loc.setupIdGenerating,
+                              textDirection: TextDirection.ltr,
                               style: AppText.mono(context, fontSize: 15),
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Copy id',
+                            tooltip: loc.setupCopyIdTooltip,
                             onPressed: userId == null ? null : () => _copyId(userId),
                             icon: Icon(Icons.copy, color: c.gold),
                           ),
@@ -126,8 +130,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Generated on this device. Share it with people who should '
-                        'be able to message you — there is no directory to find you in.',
+                        loc.setupIdHelperText,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -136,20 +139,22 @@ class _SetupScreenState extends State<SetupScreen> {
                 const SizedBox(height: 16),
                 TextFormField(
                   controller: _nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Display name (optional, local only)',
-                    hintText: 'e.g. Alice',
+                  decoration: InputDecoration(
+                    labelText: loc.setupDisplayNameLabel,
+                    hintText: loc.setupDisplayNameHint,
                   ),
-                  validator: (v) => validateDisplayName((v ?? '').trim()),
+                  validator: (v) => validateDisplayName((v ?? '').trim(), loc),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _serverController,
-                  decoration: const InputDecoration(
-                    labelText: 'Relay server',
-                    hintText: 'http://10.0.2.2:8765',
+                  // Always LTR: a URL, regardless of UI language.
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: loc.setupRelayServerLabel,
+                    hintText: loc.setupRelayServerHint,
                   ),
-                  validator: (v) => validateServerUrl((v ?? '').trim()),
+                  validator: (v) => validateServerUrl((v ?? '').trim(), loc),
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
@@ -159,7 +164,7 @@ class _SetupScreenState extends State<SetupScreen> {
                           height: 18,
                           width: 18,
                           child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('Connect'),
+                      : Text(loc.setupConnectButton),
                 ),
                 if (_error != null)
                   Padding(
@@ -175,7 +180,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       MaterialPageRoute(
                           builder: (_) => const RestoreIdentityScreen()),
                     ),
-                    child: const Text('Have a recovery phrase? Restore identity'),
+                    child: Text(loc.setupRestoreLink),
                   ),
                 ),
               ],

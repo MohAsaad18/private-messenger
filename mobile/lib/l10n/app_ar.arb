@@ -1,0 +1,81 @@
+{
+  "@@locale": "ar",
+
+  "appTitle": "أمان",
+
+  "commonCancel": "إلغاء",
+  "commonOk": "موافق",
+  "commonCopy": "نسخ",
+
+  "setupWelcomeHeadline": "مرحبًا بك في أمان",
+  "setupYourId": "معرّفك",
+  "setupIdGenerating": "جارٍ الإنشاء…",
+  "setupCopyIdTooltip": "نسخ المعرّف",
+  "setupIdCopiedSnackbar": "تم نسخ المعرّف",
+  "setupIdHelperText": "تم إنشاؤه على هذا الجهاز. شاركه مع من تريدهم أن يتمكّنوا من مراسلتك — لا يوجد دليل للعثور عليك.",
+  "setupDisplayNameLabel": "الاسم المعروض (اختياري، محلي فقط)",
+  "setupDisplayNameHint": "مثال: أليس",
+  "setupRelayServerLabel": "خادم الترحيل",
+  "setupRelayServerHint": "http://10.0.2.2:8765",
+  "setupConnectButton": "اتصال",
+  "setupRestoreLink": "هل لديك عبارة استرداد؟ استعادة الهوية",
+
+  "contactsOwnIdError": "هذا معرّفك أنت",
+  "contactsTitle": "المحادثات",
+  "contactsSettingsTooltip": "الإعدادات",
+  "contactsAddByIdLabel": "إضافة جهة اتصال بالمعرّف",
+  "contactsEmpty": "لا توجد جهات اتصال بعد",
+
+  "chatSendFailed": "فشل الإرسال: {error}",
+  "chatEncryptionNotice": "🔒 الرسائل مشفّرة من طرف إلى طرف",
+  "chatMessageHint": "رسالة…",
+
+  "settingsTitle": "الإعدادات",
+  "settingsAppearance": "المظهر",
+  "settingsMatchSystemAppearance": "مطابقة مظهر النظام",
+  "settingsDarkMode": "الوضع الداكن",
+  "settingsLightMode": "الوضع الفاتح",
+  "settingsLanguage": "اللغة",
+  "settingsMatchSystemLanguage": "مطابقة لغة النظام",
+  "settingsLanguageEnglish": "الإنجليزية",
+  "settingsLanguageArabic": "العربية",
+  "settingsBackup": "النسخ الاحتياطي",
+  "settingsRecoveryPhraseTile": "عبارة الاسترداد",
+  "settingsRecoveryPhraseSubtitle": "الطريقة الوحيدة لاستعادة هويتك على جهاز جديد",
+
+  "incomingCallLabel": "مكالمة واردة",
+
+  "inCallCalling": "جارٍ الاتصال…",
+  "inCallConnecting": "جارٍ الربط…",
+  "inCallConnected": "متصل",
+  "inCallConnectionFailed": "فشل الاتصال",
+
+  "statusSent": "أُرسلت",
+  "statusDelivered": "تم التسليم",
+  "statusRead": "تمت القراءة",
+
+  "recoveryPhraseTitle": "عبارة الاسترداد",
+  "recoveryPhraseCopiedSnackbar": "تم نسخ عبارة الاسترداد",
+  "recoveryPhraseWarning": "هذه هي الطريقة الوحيدة لاستعادة هويتك. لا توجد نسخة احتياطية على الخادم — لا يمكننا استعادتها نيابةً عنك. أي شخص يرى هذه الكلمات الـ39 يمكنه انتحال شخصيتك، لذا اكتبها في مكان خاص ولا تشاركها مع أحد أبدًا. هذا لا يشمل نسخ سجل رسائلك احتياطيًا، فهو موجود فقط على هذا الجهاز.",
+  "recoveryPhraseCopyButton": "نسخ العبارة",
+
+  "restoreTitle": "الاستعادة من عبارة الاسترداد",
+  "restoreExplanation": "أدخل عبارة الاسترداد المكوّنة من 39 كلمة من جهازك القديم. سيؤدي ذلك إلى استعادة معرّفك وهويتك — ولا يمكنه استعادة سجل الرسائل، الذي كان موجودًا فقط على ذلك الجهاز.",
+  "restorePhraseLabel": "عبارة الاسترداد",
+  "restorePhraseHint": "كلمة1 كلمة2 كلمة3 …",
+  "restoreButton": "استعادة الهوية",
+  "restoreConfirmTitle": "استبدال هوية هذا الجهاز؟",
+  "restoreConfirmContent": "لدى هذا الجهاز بالفعل معرّف ({existing}). ستؤدي الاستعادة إلى استبداله بالمعرّف من عبارة الاسترداد هذه. لا يمكن التراجع عن هذا.",
+  "restoreReplaceButton": "استبدال",
+  "restoredTitle": "تمت استعادة الهوية",
+  "restoredContent": "معرّفك الآن هو:\n\n{userId}",
+
+  "errorUserIdRequired": "المعرّف مطلوب",
+  "errorUserIdTooShort": "يجب أن يتكوّن المعرّف من حرفين على الأقل",
+  "errorUserIdTooLong": "يجب ألا يتجاوز المعرّف 64 حرفًا",
+  "errorUserIdCharset": "يُسمح فقط بالحروف والأرقام و\".\" و\"_\" و\"-\" (يجب أن يبدأ بحرف أو رقم)",
+  "errorDisplayNameTooLong": "يجب ألا يتجاوز الاسم المعروض 32 حرفًا",
+  "errorServerUrlRequired": "عنوان خادم الترحيل مطلوب",
+  "errorServerUrlInvalid": "أدخل رابطًا كاملاً مثل http://10.0.2.2:8765",
+  "errorServerUrlNoPathQuery": "استخدم فقط scheme://host:port بدون مسار أو استعلام"
+}

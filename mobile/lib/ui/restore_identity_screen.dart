@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 
@@ -23,23 +24,20 @@ class _RestoreIdentityScreenState extends State<RestoreIdentityScreen> {
   Future<bool> _confirmOverwriteIfNeeded() async {
     final existing = context.read<AppState>().userId;
     if (existing == null) return true;
+    final loc = AppLocalizations.of(context)!;
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Replace this device\'s identity?'),
-        content: Text(
-          'This device already has an id ($existing). Restoring will '
-          'replace it with the one from this recovery phrase. This cannot '
-          'be undone.',
-        ),
+        title: Text(loc.restoreConfirmTitle),
+        content: Text(loc.restoreConfirmContent(existing)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(loc.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Replace'),
+            child: Text(loc.restoreReplaceButton),
           ),
         ],
       ),
@@ -61,15 +59,16 @@ class _RestoreIdentityScreenState extends State<RestoreIdentityScreen> {
       final appState = context.read<AppState>();
       await appState.restoreFromRecoveryPhrase(_controller.text);
       if (!mounted) return;
+      final loc = AppLocalizations.of(context)!;
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Identity restored'),
-          content: Text('Your id is now:\n\n${appState.userId}'),
+          title: Text(loc.restoredTitle),
+          content: Text(loc.restoredContent(appState.userId ?? '')),
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('OK'),
+              child: Text(loc.commonOk),
             ),
           ],
         ),
@@ -85,8 +84,9 @@ class _RestoreIdentityScreenState extends State<RestoreIdentityScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Restore from recovery phrase')),
+      appBar: AppBar(title: Text(loc.restoreTitle)),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -94,18 +94,18 @@ class _RestoreIdentityScreenState extends State<RestoreIdentityScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Enter the 39-word recovery phrase from your old device. '
-                'This restores your id and identity — it cannot restore '
-                'message history, which only ever existed on that device.',
+                loc.restoreExplanation,
                 style: TextStyle(color: c.textMuted, fontSize: 13, height: 1.4),
               ),
               const SizedBox(height: 16),
               TextField(
                 controller: _controller,
                 maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Recovery phrase',
-                  hintText: 'word1 word2 word3 …',
+                // Always LTR: BIP39 words are English regardless of UI language.
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: loc.restorePhraseLabel,
+                  hintText: loc.restorePhraseHint,
                 ),
               ),
               const SizedBox(height: 16),
@@ -116,7 +116,7 @@ class _RestoreIdentityScreenState extends State<RestoreIdentityScreen> {
                         height: 18,
                         width: 18,
                         child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Restore identity'),
+                    : Text(loc.restoreButton),
               ),
               if (_error != null)
                 Padding(

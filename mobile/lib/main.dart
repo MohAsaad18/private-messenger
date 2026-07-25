@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'calling/webrtc_service.dart';
+import 'l10n/generated/app_localizations.dart';
 import 'state/app_state.dart';
 import 'state/call_manager.dart';
 import 'storage/secure_store.dart';
 import 'theme/app_theme.dart';
+import 'theme/locale_controller.dart';
 import 'theme/theme_mode_controller.dart';
 import 'ui/contacts_screen.dart';
 import 'ui/in_call_screen.dart';
@@ -16,12 +19,14 @@ void main() {
   final secureStore = SecureStore();
   final callManager = CallManager(WebRTCService());
   final themeModeController = ThemeModeController(secureStore)..load();
+  final localeController = LocaleController(secureStore)..load();
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AppState(secureStore, callManager)),
         ChangeNotifierProvider.value(value: callManager),
         ChangeNotifierProvider.value(value: themeModeController),
+        ChangeNotifierProvider.value(value: localeController),
       ],
       child: const PrivateMessengerApp(),
     ),
@@ -34,11 +39,20 @@ class PrivateMessengerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final themeMode = context.watch<ThemeModeController>().mode;
+    final locale = context.watch<LocaleController>().locale;
     return MaterialApp(
-      title: 'Amaan',
+      onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
+      locale: locale,
+      supportedLocales: LocaleController.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       home: const _AppRoot(),
     );
   }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../theme/app_colors.dart';
+import '../theme/locale_controller.dart';
 import '../theme/theme_mode_controller.dart';
 import 'recovery_phrase_screen.dart';
 
@@ -14,17 +16,22 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<ThemeModeController>();
+    final localeController = context.watch<LocaleController>();
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
     final useSystem = controller.mode == ThemeMode.system;
     final isDark = controller.mode == ThemeMode.dark ||
         (useSystem && MediaQuery.platformBrightnessOf(context) == Brightness.dark);
 
+    final useSystemLocale = localeController.locale == null;
+    final isArabic = (localeController.locale ?? Localizations.localeOf(context)).languageCode == 'ar';
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(loc.settingsTitle)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
+          Text(loc.settingsAppearance, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -35,7 +42,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Match system appearance'),
+              title: Text(loc.settingsMatchSystemAppearance),
               value: useSystem,
               onChanged: (value) => controller.setMode(
                 value ? ThemeMode.system : (isDark ? ThemeMode.dark : ThemeMode.light),
@@ -43,14 +50,44 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          _ThemeTogglePill(
+          _TogglePill(
             enabled: !useSystem,
-            isDark: isDark,
+            active: isDark,
+            activeLabel: loc.settingsDarkMode,
+            inactiveLabel: loc.settingsLightMode,
             onChanged: (dark) =>
                 controller.setMode(dark ? ThemeMode.dark : ThemeMode.light),
           ),
           const SizedBox(height: 28),
-          Text('Backup', style: Theme.of(context).textTheme.titleMedium),
+          Text(loc.settingsLanguage, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(loc.settingsMatchSystemLanguage),
+              value: useSystemLocale,
+              onChanged: (value) => localeController.setLocale(
+                value ? null : Locale(isArabic ? 'ar' : 'en'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _TogglePill(
+            enabled: !useSystemLocale,
+            active: isArabic,
+            activeLabel: loc.settingsLanguageArabic,
+            inactiveLabel: loc.settingsLanguageEnglish,
+            onChanged: (arabic) =>
+                localeController.setLocale(Locale(arabic ? 'ar' : 'en')),
+          ),
+          const SizedBox(height: 28),
+          Text(loc.settingsBackup, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
           Container(
             decoration: BoxDecoration(
@@ -63,8 +100,8 @@ class SettingsScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
               ),
               leading: Icon(Icons.key_outlined, color: c.gold),
-              title: const Text('Recovery phrase'),
-              subtitle: const Text('The only way to restore your identity on a new device'),
+              title: Text(loc.settingsRecoveryPhraseTile),
+              subtitle: Text(loc.settingsRecoveryPhraseSubtitle),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const RecoveryPhraseScreen()),
@@ -77,15 +114,23 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-class _ThemeTogglePill extends StatelessWidget {
-  const _ThemeTogglePill({
+/// Generic pill toggle used for both the appearance and language switches
+/// — [active]/[onChanged] name the "on" state, [activeLabel]/[inactiveLabel]
+/// are shown for each. The sliding dot uses [AlignmentDirectional] (not
+/// plain left/right) so it slides toward the correct visual side in RTL.
+class _TogglePill extends StatelessWidget {
+  const _TogglePill({
     required this.enabled,
-    required this.isDark,
+    required this.active,
+    required this.activeLabel,
+    required this.inactiveLabel,
     required this.onChanged,
   });
 
   final bool enabled;
-  final bool isDark;
+  final bool active;
+  final String activeLabel;
+  final String inactiveLabel;
   final ValueChanged<bool> onChanged;
 
   @override
@@ -94,7 +139,7 @@ class _ThemeTogglePill extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.4,
       child: GestureDetector(
-        onTap: enabled ? () => onChanged(!isDark) : null,
+        onTap: enabled ? () => onChanged(!active) : null,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
@@ -106,7 +151,7 @@ class _ThemeTogglePill extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  isDark ? 'Dark mode' : 'Light mode',
+                  active ? activeLabel : inactiveLabel,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
@@ -123,7 +168,9 @@ class _ThemeTogglePill extends StatelessWidget {
                 child: AnimatedAlign(
                   duration: const Duration(milliseconds: 250),
                   curve: Curves.easeOut,
-                  alignment: isDark ? Alignment.centerRight : Alignment.centerLeft,
+                  alignment: active
+                      ? AlignmentDirectional.centerEnd
+                      : AlignmentDirectional.centerStart,
                   child: Container(
                     width: 14,
                     height: 14,

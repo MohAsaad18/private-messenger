@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/call_manager.dart';
 import '../theme/app_colors.dart';
 import '../theme/khatam_logo.dart';
@@ -38,7 +39,7 @@ class IncomingCallScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  'Incoming call',
+                  AppLocalizations.of(context)!.incomingCallLabel,
                   style: GoogleFonts.inter(
                     color: Colors.white70,
                     fontSize: 14,

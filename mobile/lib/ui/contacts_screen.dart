@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../state/call_manager.dart';
 import '../theme/app_colors.dart';
@@ -22,10 +23,11 @@ class _ContactsScreenState extends State<ContactsScreen> {
   final _addController = TextEditingController();
 
   void _add() {
+    final loc = AppLocalizations.of(context)!;
     final id = _addController.text.trim();
-    final error = validateUserId(id) ??
+    final error = validateUserId(id, loc) ??
         (id == context.read<AppState>().userId
-            ? 'That is your own user id'
+            ? loc.contactsOwnIdError
             : null);
     if (error != null) {
       ScaffoldMessenger.of(context)
@@ -51,13 +53,14 @@ class _ContactsScreenState extends State<ContactsScreen> {
     final state = context.watch<AppState>();
     final contacts = state.contacts;
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Chats'),
+        title: Text(loc.contactsTitle),
         actions: [
           IconButton(
-            tooltip: 'Settings',
+            tooltip: loc.contactsSettingsTooltip,
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const SettingsScreen()),
@@ -75,8 +78,11 @@ class _ContactsScreenState extends State<ContactsScreen> {
                 Expanded(
                   child: TextField(
                     controller: _addController,
-                    decoration: const InputDecoration(
-                      labelText: 'Add contact by user id',
+                    // User ids are always [a-z0-9] — keep them LTR to
+                    // type/edit cleanly even when the rest of the UI is RTL.
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: loc.contactsAddByIdLabel,
                     ),
                     onSubmitted: (_) => _add(),
                   ),
@@ -90,7 +96,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
           Expanded(
             child: contacts.isEmpty
                 ? Center(
-                    child: Text('No contacts yet',
+                    child: Text(loc.contactsEmpty,
                         style: TextStyle(color: c.textMuted)))
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(vertical: 4),
@@ -203,7 +209,7 @@ class _StoryRow extends StatelessWidget {
           return GestureDetector(
             onTap: () => onTap(peer),
             child: Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: const EdgeInsetsDirectional.only(end: 12),
               child: Column(
                 children: [
                   Container(

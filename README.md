@@ -309,6 +309,141 @@ outside the container per the "don't pollute the system" ask.
     instance would enforce its own separate 30/min budget and see only
     the connections that landed on it.
 
+## Phase 5 — localization + signed release APK (2026-07-25)
+
+### Arabic/English localization
+
+Every screen is localized via the standard `flutter_localizations` + ARB
+pipeline — no hand-rolled string lookup:
+
+- Source strings live in `mobile/lib/l10n/app_en.arb` (template) and
+  `mobile/lib/l10n/app_ar.arb` (real Arabic translations, not
+  placeholders). `flutter gen-l10n` (configured via `mobile/l10n.yaml`,
+  runs automatically before build/test since `pubspec.yaml` has
+  `generate: true`) generates `AppLocalizations` into
+  `lib/l10n/generated/` — gitignored, regenerate with `flutter gen-l10n`
+  if you ever need it without a full build.
+- To add a new string: add the key to `app_en.arb` (and its translation
+  to `app_ar.arb`), run `flutter gen-l10n`, then use
+  `AppLocalizations.of(context)!.yourKey` at the call site. To add a new
+  language: add `app_<code>.arb`, add `Locale('<code>')` to
+  `LocaleController.supportedLocales` in
+  `lib/theme/locale_controller.dart`.
+- Validators (`lib/validation.dart`) take an optional `AppLocalizations?`
+  parameter — UI call sites pass it for a translated message; the couple
+  of non-UI defense-in-depth call sites in `AppState.connect` (which have
+  no `BuildContext`) omit it and get an English fallback, which is fine
+  since the UI always validates first and a real user shouldn't see that
+  path fire.
+- **Language selection**: follows the system locale by default; a manual
+  override lives in Settings ("Language" section, mirrors the existing
+  light/dark pattern exactly) and persists via `flutter_secure_storage`
+  (`lib/theme/locale_controller.dart`, same shape as
+  `theme_mode_controller.dart`).
+- **RTL**: `MaterialApp` picks up the correct `Directionality` from the
+  resolved locale automatically (no manual wrapping needed). What
+  specifically needed fixing to mirror correctly rather than just
+  "not crash":
+  - Chat bubbles (`lib/ui/chat_screen.dart`) — outgoing/incoming
+    alignment uses `AlignmentDirectional.centerEnd/Start` (not
+    `Alignment.centerRight/Left`), and the bubble's asymmetric corner
+    radius uses `BorderRadiusDirectional` (`topStart`/`topEnd` instead of
+    `topLeft`/`topRight`). Verified live on-device: in Arabic, outgoing
+    messages correctly flip to the left with their sharp corner following
+    them, incoming to the right — not pinned to a physical side.
+  - The Settings theme/language toggle pills' sliding dot
+    (`AlignmentDirectional`), the contacts screen's story-row spacing
+    (`EdgeInsetsDirectional`), and the recovery-phrase word grid's
+    alignment all needed the same directional-not-physical treatment.
+  - Fields whose content is inherently LTR regardless of UI language —
+    the relay server URL, your own id display, the add-contact-by-id
+    field, and the recovery-phrase input — are pinned
+    `textDirection: TextDirection.ltr` so typing/reading a URL or an
+    alphanumeric id/BIP39 phrase doesn't fight the ambient RTL direction.
+  - The "Amaan" wordmark (`lib/theme/wordmark.dart`) is pinned LTR too —
+    it's a fixed brand mark, not translated content, and must always
+    read "am" then "aan" regardless of locale. The Arabic tagline
+    beneath it (`أمان · private by design`) was already correct as of
+    the Phase 3 design work and didn't need changes.
+  - Everything else (`ListTile` leading/trailing, `AppBar` back button,
+    `Row`/`Column` child order, `SwitchListTile`) mirrors automatically
+    via Flutter's built-in RTL support — confirmed live, not assumed:
+    the settings list, the contacts list (avatar/badge/call-button
+    order, story row), and the chat AppBar all flip correctly.
+- `dart analyze` clean; all 47 mobile tests pass (`widget_test.dart` and
+  `status_ticks_test.dart` needed a `LocaleController` provider /
+  localization delegates added to their test harnesses respectively,
+  same category of fix as when `ThemeModeController` was added in
+  Phase 3).
+
+### Signed release APK
+
+`android/app/build.gradle.kts` now defines a real `release` signing
+config, loaded from `android/key.properties` (gitignored — see
+`android/.gitignore`'s existing `key.properties`/`**/*.jks` entries,
+already present from the `flutter create` scaffold) pointing at
+`android/app/amaan-release.jks` (also gitignored). If `key.properties`
+is absent — e.g. a fresh clone, or CI without the secret provisioned —
+the release build type falls back to debug signing automatically rather
+than failing, so `flutter build apk`/`flutter run --release` still work
+out of the box; you only get a REAL signed release build once you've
+generated your own keystore.
+
+The keystore here was generated with:
+
+```powershell
+keytool -genkeypair -v `
+  -keystore android/app/amaan-release.jks `
+  -alias amaan `
+  -keyalg RSA -keysize 2048 -validity 10000 `
+  -dname "CN=Amaan, OU=Development, O=Amaan Messenger, L=Muscat, ST=Muscat, C=OM"
+```
+
+(omit `-storepass`/`-keypass` to be prompted interactively rather than
+passing them on the command line, which is friendlier for your own shell
+history). `-validity 10000` (~27 years) matches Android's own
+documentation's recommendation for an app-signing key's lifetime.
+
+Build and verify:
+
+```powershell
+cd mobile
+flutter build apk --release
+# APK lands at mobile\build\app\outputs\flutter-apk\app-release.apk
+
+# Confirm it's actually signed with YOUR key, not a debug fallback:
+& "$env:ANDROID_HOME\build-tools\<version>\apksigner.bat" verify --print-certs `
+  build\app\outputs\flutter-apk\app-release.apk
+# Signer #1 certificate DN should read your -dname, not a debug cert.
+
+# Install on a device/emulator directly (not `flutter run`):
+adb install build\app\outputs\flutter-apk\app-release.apk
+```
+
+Verified 2026-07-25: built (103.7MB), signer cert confirmed as the
+`CN=Amaan, ...` cert above (not debug), installed cleanly via
+`adb install` on a clean emulator (had to `adb uninstall
+com.example.private_messenger` first since it already had a
+debug-signed copy from `flutter run` — Android refuses to install a
+mismatched-signature update over an existing package, which is exactly
+the protection you want), launched, and rendered correctly — full design
+system, fonts, and the new localization all intact through R8's release
+shrinking/minification.
+
+> **⚠️ Back up `android/app/amaan-release.jks` somewhere outside this
+> repo, right now — a password manager, encrypted cloud storage,
+> wherever you keep secrets you can't afford to lose.** It is
+> deliberately gitignored (signing keys must never be committed) and
+> exists ONLY on this machine at this path. If you lose it, there is no
+> recovery: you cannot publish an update to an app that's already on a
+> device or in a store under this identity ever again — Android
+> permanently ties app updates to the exact signing certificate the
+> first version shipped with. Losing this file means the only way
+> "forward" is publishing as a brand-new, different app that no existing
+> install can update to. The password/alias live in `android/key.properties`
+> (also gitignored, also not backed up anywhere but this machine) — back
+> that up alongside the keystore, not instead of it.
+
 ## Tracked issues
 
 - KGP warning (investigated 2026-07-23, not fixable yet): `flutter_webrtc`

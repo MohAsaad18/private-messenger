@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/call_manager.dart';
 import '../theme/app_colors.dart';
 
@@ -14,10 +15,10 @@ class InCallScreen extends StatelessWidget {
 
   static const _c = AppColors.dark;
 
-  static String _statusLabel(CallStatus status) => switch (status) {
-        CallStatus.outgoingRinging => 'Calling…',
-        CallStatus.connecting => 'Connecting…',
-        CallStatus.active => 'Connected',
+  static String _statusLabel(CallStatus status, AppLocalizations loc) => switch (status) {
+        CallStatus.outgoingRinging => loc.inCallCalling,
+        CallStatus.connecting => loc.inCallConnecting,
+        CallStatus.active => loc.inCallConnected,
         CallStatus.idle || CallStatus.incomingRinging => '',
       };
 
@@ -30,6 +31,14 @@ class InCallScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final call = context.watch<CallManager>();
+    final loc = AppLocalizations.of(context)!;
+    // CallManager stores this one literal English sentinel for the single
+    // known failure case it can name (see call_manager.dart) — everything
+    // else it stores is a raw exception .toString(), which isn't
+    // localizable either way, so only this one case gets translated here.
+    final lastError = call.lastError == 'Connection failed'
+        ? loc.inCallConnectionFailed
+        : call.lastError;
     return Scaffold(
       backgroundColor: _c.background,
       body: SafeArea(
@@ -61,16 +70,16 @@ class InCallScreen extends StatelessWidget {
               Text(
                 call.status == CallStatus.active
                     ? _formatDuration(call.elapsed)
-                    : _statusLabel(call.status),
+                    : _statusLabel(call.status, loc),
                 style: GoogleFonts.ibmPlexMono(
                   color: _c.online,
                   fontSize: 16,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              if (call.lastError != null) ...[
+              if (lastError != null) ...[
                 const SizedBox(height: 8),
-                Text(call.lastError!, style: TextStyle(color: _c.maroon)),
+                Text(lastError, style: TextStyle(color: _c.maroon)),
               ],
               const Spacer(),
               Row(

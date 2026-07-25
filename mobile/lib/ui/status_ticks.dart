@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../storage/local_database.dart';
 import '../theme/app_colors.dart';
 
@@ -14,6 +15,7 @@ class MessageStatusTicks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
     final color = switch (status) {
       MessageStatus.sent => c.textMuted,
       MessageStatus.delivered => c.gold,
@@ -22,9 +24,9 @@ class MessageStatusTicks extends StatelessWidget {
     final icon = status == MessageStatus.sent ? Icons.check : Icons.done_all;
     return Tooltip(
       message: switch (status) {
-        MessageStatus.sent => 'Sent',
-        MessageStatus.delivered => 'Delivered',
-        MessageStatus.read => 'Read',
+        MessageStatus.sent => loc.statusSent,
+        MessageStatus.delivered => loc.statusDelivered,
+        MessageStatus.read => loc.statusRead,
       },
       child: Icon(icon, size: 16, color: color),
     );

@@ -25,6 +25,10 @@ class AmaanWordmark extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         RichText(
+          // Pinned LTR regardless of app locale: "Amaan" is a fixed brand
+          // mark (like a logo), not translated content — it must always
+          // read "am" then "aan" in that order.
+          textDirection: TextDirection.ltr,
           text: TextSpan(
             style: GoogleFonts.cairo(
               fontSize: fontSize,

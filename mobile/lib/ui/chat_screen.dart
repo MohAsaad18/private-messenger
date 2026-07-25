@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
@@ -47,8 +48,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _inputController.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Send failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(AppLocalizations.of(context)!.chatSendFailed(e.toString()))));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -65,6 +66,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final messages = context.watch<AppState>().messagesWith(widget.peer);
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
 
     return Scaffold(
       appBar: AppBar(
@@ -108,7 +110,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  '🔒 messages are end-to-end encrypted',
+                  loc.chatEncryptionNotice,
                   style: TextStyle(fontSize: 11, color: c.textMuted),
                 ),
               ),
@@ -122,9 +124,14 @@ class _ChatScreenState extends State<ChatScreen> {
               itemBuilder: (context, i) {
                 final m = messages[messages.length - 1 - i];
                 return Align(
+                  // Directional, not left/right: outgoing always sits on
+                  // the "end" side of the reading direction — right in
+                  // LTR, left in RTL — matching how chat apps mirror in
+                  // Arabic (own messages flip sides along with everything
+                  // else, rather than staying visually pinned to one edge).
                   alignment: m.outgoing
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
+                      ? AlignmentDirectional.centerEnd
+                      : AlignmentDirectional.centerStart,
                   child: Column(
                     crossAxisAlignment: m.outgoing
                         ? CrossAxisAlignment.end
@@ -141,11 +148,16 @@ class _ChatScreenState extends State<ChatScreen> {
                           border: m.outgoing
                               ? null
                               : Border.all(color: c.divider),
-                          borderRadius: BorderRadius.only(
-                            topLeft: Radius.circular(m.outgoing ? 16 : 4),
-                            topRight: Radius.circular(m.outgoing ? 4 : 16),
-                            bottomLeft: const Radius.circular(16),
-                            bottomRight: const Radius.circular(16),
+                          // Directional so the "sharp corner" tail stays on
+                          // the same logical (end-for-outgoing,
+                          // start-for-incoming) side after mirroring, not
+                          // pinned to a physical left/right that would look
+                          // wrong once the bubble itself has flipped sides.
+                          borderRadius: BorderRadiusDirectional.only(
+                            topStart: Radius.circular(m.outgoing ? 16 : 4),
+                            topEnd: Radius.circular(m.outgoing ? 4 : 16),
+                            bottomStart: const Radius.circular(16),
+                            bottomEnd: const Radius.circular(16),
                           ),
                         ),
                         child: Row(
@@ -189,7 +201,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: TextField(
                       controller: _inputController,
                       decoration: InputDecoration(
-                        hintText: 'Message…',
+                        hintText: loc.chatMessageHint,
                         fillColor: c.surfaceAlt,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(999),

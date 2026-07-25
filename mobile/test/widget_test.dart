@@ -8,6 +8,7 @@ import 'package:private_messenger/main.dart';
 import 'package:private_messenger/state/app_state.dart';
 import 'package:private_messenger/state/call_manager.dart';
 import 'package:private_messenger/storage/secure_store.dart';
+import 'package:private_messenger/theme/locale_controller.dart';
 import 'package:private_messenger/theme/theme_mode_controller.dart';
 import 'package:private_messenger/validation.dart';
 
@@ -49,6 +50,7 @@ void main() {
         ChangeNotifierProvider(create: (_) => AppState(secureStore, callManager)),
         ChangeNotifierProvider.value(value: callManager),
         ChangeNotifierProvider(create: (_) => ThemeModeController(secureStore)..load()),
+        ChangeNotifierProvider(create: (_) => LocaleController(secureStore)..load()),
       ],
       child: const PrivateMessengerApp(),
     );

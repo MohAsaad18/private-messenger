@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
@@ -29,16 +30,17 @@ class _RecoveryPhraseScreenState extends State<RecoveryPhraseScreen> {
   Future<void> _copy(String phrase) async {
     await Clipboard.setData(ClipboardData(text: phrase));
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Recovery phrase copied')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context)!.recoveryPhraseCopiedSnackbar)));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Recovery phrase')),
+      appBar: AppBar(title: Text(loc.recoveryPhraseTitle)),
       body: SafeArea(
         child: FutureBuilder<String>(
           future: _phrase,
@@ -68,12 +70,7 @@ class _RecoveryPhraseScreenState extends State<RecoveryPhraseScreen> {
                     border: Border.all(color: c.maroon.withValues(alpha: 0.4)),
                   ),
                   child: Text(
-                    'This is the ONLY way to recover your identity. There is '
-                    'no server backup — we cannot recover it for you. Anyone '
-                    'who sees these 39 words can impersonate you, so write '
-                    'them down somewhere private and never share them. This '
-                    'does not back up your message history, which only ever '
-                    'exists on this device.',
+                    loc.recoveryPhraseWarning,
                     style: TextStyle(color: c.text, fontSize: 13, height: 1.4),
                   ),
                 ),
@@ -89,7 +86,7 @@ class _RecoveryPhraseScreenState extends State<RecoveryPhraseScreen> {
                   ),
                   itemCount: words.length,
                   itemBuilder: (context, i) => Container(
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
                       color: c.surfaceAlt,
@@ -114,7 +111,7 @@ class _RecoveryPhraseScreenState extends State<RecoveryPhraseScreen> {
                 OutlinedButton.icon(
                   onPressed: () => _copy(snapshot.data!),
                   icon: Icon(Icons.copy, color: c.gold),
-                  label: const Text('Copy phrase'),
+                  label: Text(loc.recoveryPhraseCopyButton),
                 ),
               ],
             );

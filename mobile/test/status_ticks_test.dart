@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:private_messenger/l10n/generated/app_localizations.dart';
 import 'package:private_messenger/storage/local_database.dart';
 import 'package:private_messenger/theme/app_theme.dart';
 import 'package:private_messenger/ui/status_ticks.dart';
@@ -9,6 +11,13 @@ void main() {
   Future<void> pump(WidgetTester tester, MessageStatus status) =>
       tester.pumpWidget(MaterialApp(
         theme: AppTheme.light,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(body: MessageStatusTicks(status: status)),
       ));
 

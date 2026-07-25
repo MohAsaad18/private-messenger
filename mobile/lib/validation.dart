@@ -19,6 +19,8 @@ library;
 
 import 'dart:math';
 
+import 'l10n/generated/app_localizations.dart';
+
 const int generatedUserIdLength = 20;
 const String _idAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -33,35 +35,47 @@ String generateUserId({Random? random}) {
 final _userIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$');
 
 /// Returns an error message, or null if [id] is a valid user id.
-String? validateUserId(String id) {
-  if (id.isEmpty) return 'User id is required';
-  if (id.length < 2) return 'User id must be at least 2 characters';
-  if (id.length > 64) return 'User id must be at most 64 characters';
+///
+/// [loc] localizes the message for UI call sites; call sites with no
+/// BuildContext (AppState's defense-in-depth checks — see class doc above)
+/// omit it and get the English fallback, which is fine since a real user
+/// should never see it: the UI validates first, using [loc].
+String? validateUserId(String id, [AppLocalizations? loc]) {
+  if (id.isEmpty) return loc?.errorUserIdRequired ?? 'User id is required';
+  if (id.length < 2) {
+    return loc?.errorUserIdTooShort ?? 'User id must be at least 2 characters';
+  }
+  if (id.length > 64) {
+    return loc?.errorUserIdTooLong ?? 'User id must be at most 64 characters';
+  }
   if (!_userIdPattern.hasMatch(id)) {
-    return 'Only letters, digits, ".", "_", "-" allowed '
-        '(must start with a letter or digit)';
+    return loc?.errorUserIdCharset ??
+        'Only letters, digits, ".", "_", "-" allowed '
+            '(must start with a letter or digit)';
   }
   return null;
 }
 
 /// Display names are cosmetic only — shown locally, never sent anywhere,
 /// never used for lookup. Empty is fine.
-String? validateDisplayName(String name) {
-  if (name.length > 32) return 'Display name must be at most 32 characters';
+String? validateDisplayName(String name, [AppLocalizations? loc]) {
+  if (name.length > 32) {
+    return loc?.errorDisplayNameTooLong ?? 'Display name must be at most 32 characters';
+  }
   return null;
 }
 
 /// Returns an error message, or null if [url] is a usable relay base URL.
-String? validateServerUrl(String url) {
-  if (url.isEmpty) return 'Relay server URL is required';
+String? validateServerUrl(String url, [AppLocalizations? loc]) {
+  if (url.isEmpty) return loc?.errorServerUrlRequired ?? 'Relay server URL is required';
   final uri = Uri.tryParse(url);
   if (uri == null ||
       !(uri.scheme == 'http' || uri.scheme == 'https') ||
       uri.host.isEmpty) {
-    return 'Enter a full URL like http://10.0.2.2:8765';
+    return loc?.errorServerUrlInvalid ?? 'Enter a full URL like http://10.0.2.2:8765';
   }
   if (uri.hasQuery || uri.hasFragment || uri.path.isNotEmpty && uri.path != '/') {
-    return 'Use just scheme://host:port — no path or query';
+    return loc?.errorServerUrlNoPathQuery ?? 'Use just scheme://host:port — no path or query';
   }
   return null;
 }
