@@ -19,6 +19,7 @@
   "setupRelayServerHint": "http://10.0.2.2:8765",
   "setupConnectButton": "اتصال",
   "setupRestoreLink": "هل لديك عبارة استرداد؟ استعادة الهوية",
+  "setupAdvancedLink": "خيارات متقدمة",
 
   "contactsOwnIdError": "هذا معرّفك أنت",
   "contactsTitle": "المحادثات",

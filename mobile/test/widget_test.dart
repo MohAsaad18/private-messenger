@@ -71,16 +71,31 @@ void main() {
     expect(validateUserId(id), isNull);
 
     // …with a copy button, and there is NO editable user-id field — only
-    // display name + relay server.
+    // display name is shown by default. The relay server is pre-filled
+    // with defaultRelayUrl but hidden behind "Advanced" so regular users
+    // never see or touch it.
     expect(find.byIcon(Icons.copy), findsOneWidget);
-    expect(find.byType(TextFormField), findsNWidgets(2));
+    expect(find.byType(TextFormField), findsOneWidget);
     expect(find.text('Display name (optional, local only)'), findsOneWidget);
+    expect(find.text('Relay server'), findsNothing);
+
+    // Expanding "Advanced" reveals the relay server field.
+    // The link sits below the fold in the test viewport.
+    await tester.ensureVisible(find.text('Advanced'));
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField), findsNWidgets(2));
     expect(find.text('Relay server'), findsOneWidget);
   });
 
   testWidgets('malformed server URL blocks connect with an error',
       (tester) async {
     await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+
+    // The link sits below the fold in the test viewport.
+    await tester.ensureVisible(find.text('Advanced'));
+    await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
 
     await tester.enterText(

@@ -21,6 +21,7 @@
   "@setupRelayServerHint": {"description": "Example URL — kept identical across locales, it's a technical value, not language content."},
   "setupConnectButton": "Connect",
   "setupRestoreLink": "Have a recovery phrase? Restore identity",
+  "setupAdvancedLink": "Advanced",
 
   "contactsOwnIdError": "That is your own user id",
   "contactsTitle": "Chats",
