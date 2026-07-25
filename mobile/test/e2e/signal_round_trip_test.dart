@@ -302,4 +302,29 @@ void main() {
     expect(from, alice.userId);
     expect(await bob.signal.decrypt(alice.userId, ct), msg);
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('manual disconnect does not auto-reconnect', () async {
+    // RelayClient now retries a dropped socket on its own with backoff
+    // (starting at 1s) — this checks the other half of that contract:
+    // dispose() is a deliberate disconnect, not a drop, and must not
+    // trigger that retry. Waiting past the first backoff interval and
+    // confirming the socket is still down (and isReconnecting never even
+    // turned true) is what proves dispose() actually suppressed it,
+    // rather than a retry just not having fired yet.
+    final run = DateTime.now().millisecondsSinceEpoch;
+    final alice = TestClient('alice-manual-disconnect-$run');
+    addTearDown(alice.dispose);
+
+    await alice.start();
+    expect(alice.relay.isMessageRelayConnected, isTrue);
+
+    alice.relay.dispose();
+    expect(alice.relay.isMessageRelayConnected, isFalse);
+    expect(alice.relay.isReconnecting, isFalse);
+
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+    expect(alice.relay.isMessageRelayConnected, isFalse);
+    expect(alice.relay.isReconnecting, isFalse);
+  }, timeout: const Timeout(Duration(minutes: 1)));
 }

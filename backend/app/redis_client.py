@@ -1,14 +1,31 @@
 """Redis-backed rate limiting + presence, replacing the old in-memory
 RateLimiter (which reset on every restart and only worked for a single
-process). Reads REDIS_URL — required, same treatment as DATABASE_URL in
-db.py: no in-memory fallback, so local dev and production run the exact
-same code path (`docker compose up` in infra/ provides a local Redis).
+process). Reads REDIS_URL — same local-dev default treatment as
+DATABASE_URL in db.py (`docker compose up` in infra/ provides a local
+Redis).
+
+Redis itself is treated as OPTIONAL infrastructure, not a hard
+dependency: every call in this module catches its own Redis exceptions,
+logs a warning, and falls back to safe in-process behavior (rate
+limiting falls back to an in-memory sliding window; presence just
+no-ops). A Redis outage must never turn into a 500 for a caller — see
+main.py's endpoints, none of which call Redis directly, all of it goes
+through this module.
 """
+import logging
 import os
 import secrets
 import time
 
 import redis.asyncio as redis
+
+logger = logging.getLogger("app.redis")
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logger.addHandler(_handler)
+    logger.propagate = False
 
 _LOCAL_DEV_DEFAULT = "redis://localhost:6380/0"
 
@@ -20,7 +37,25 @@ _client: redis.Redis | None = None
 def get_redis() -> redis.Redis:
     global _client
     if _client is None:
-        _client = redis.from_url(REDIS_URL, decode_responses=True)
+        # Explicit short timeouts matter here: without them, an unreachable
+        # Redis (container stopped, network blip) can block a caller for
+        # several seconds per call before the surrounding try/except in
+        # RedisRateLimiter.allow()/set_online()/etc. even gets a chance to
+        # fall back — a multi-second stall on every request is barely
+        # better than the 500 this module exists to prevent. Kept short
+        # (0.5s) rather than a more typical 2s+ because the async client's
+        # connection pool retries a fresh connection per command when none
+        # is reusable — a sustained outage means every rate-limit check
+        # can pay this timeout, not just the first one, so it compounds
+        # fast. 0.5s is still generous for a real Redis on Railway's
+        # private network (sub-100ms in practice) while keeping an outage
+        # from turning into multi-second request latency.
+        _client = redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=0.5,
+            socket_timeout=0.5,
+        )
     return _client
 
 
@@ -28,28 +63,54 @@ class RedisRateLimiter:
     """Sliding-window per-key limiter backed by a Redis sorted set (score
     = request timestamp, member = a unique token so same-millisecond
     requests don't collide and undercount). Correct across process
-    restarts and multiple backend instances, unlike the dict+deque
-    version this replaces — see main.py's RateLimiter docstring history.
+    restarts and multiple backend instances, unlike the in-memory
+    fallback below.
+
+    If Redis is unreachable, [allow] falls back to an in-process sliding
+    window (same algorithm, plain dict of timestamp lists instead of a
+    Redis sorted set) rather than failing open or crashing the caller —
+    weaker (per-process, resets on restart, useless across multiple
+    backend instances) but still real rate limiting, and exactly what
+    this project used before Redis was introduced.
     """
 
     def __init__(self, name: str, max_requests: int, window_seconds: float = 60.0):
         self.name = name
         self.max_requests = max_requests
         self.window = window_seconds
+        self._memory_hits: dict[str, list[float]] = {}
 
     async def allow(self, key: str) -> bool:
-        r = get_redis()
-        redis_key = f"ratelimit:{self.name}:{key}"
+        try:
+            r = get_redis()
+            redis_key = f"ratelimit:{self.name}:{key}"
+            now = time.time()
+            await r.zremrangebyscore(redis_key, 0, now - self.window)
+            count = await r.zcard(redis_key)
+            if count >= self.max_requests:
+                return False
+            member = f"{now}:{secrets.token_hex(4)}"
+            pipe = r.pipeline()
+            pipe.zadd(redis_key, {member: now})
+            pipe.expire(redis_key, int(self.window) + 1)
+            await pipe.execute()
+            return True
+        except Exception as e:
+            logger.warning(
+                "Redis unreachable for rate limiter %r (%s) — falling back to in-memory limiting",
+                self.name, e,
+            )
+            return self._allow_in_memory(key)
+
+    def _allow_in_memory(self, key: str) -> bool:
         now = time.time()
-        await r.zremrangebyscore(redis_key, 0, now - self.window)
-        count = await r.zcard(redis_key)
-        if count >= self.max_requests:
+        cutoff = now - self.window
+        hits = self._memory_hits.setdefault(key, [])
+        while hits and hits[0] < cutoff:
+            hits.pop(0)
+        if len(hits) >= self.max_requests:
             return False
-        member = f"{now}:{secrets.token_hex(4)}"
-        pipe = r.pipeline()
-        pipe.zadd(redis_key, {member: now})
-        pipe.expire(redis_key, int(self.window) + 1)
-        await pipe.execute()
+        hits.append(now)
         return True
 
 
@@ -59,13 +120,25 @@ async def set_online(user_id: str, ttl_seconds: int = 60) -> None:
     disconnect handler, since an ungraceful disconnect (crash, network
     drop) never calls it. Infra for a future presence feature — nothing
     in the app UI reads this yet (see Phase 3's honesty note about the
-    contacts list's online ring always being off)."""
-    await get_redis().set(f"presence:{user_id}", "1", ex=ttl_seconds)
+    contacts list's online ring always being off). Best-effort: presence
+    is never allowed to block or fail message relay, so a Redis outage
+    just means presence data is temporarily unavailable, not an error."""
+    try:
+        await get_redis().set(f"presence:{user_id}", "1", ex=ttl_seconds)
+    except Exception as e:
+        logger.warning("Redis unreachable for set_online(%s): %s", user_id, e)
 
 
 async def set_offline(user_id: str) -> None:
-    await get_redis().delete(f"presence:{user_id}")
+    try:
+        await get_redis().delete(f"presence:{user_id}")
+    except Exception as e:
+        logger.warning("Redis unreachable for set_offline(%s): %s", user_id, e)
 
 
 async def is_online(user_id: str) -> bool:
-    return bool(await get_redis().exists(f"presence:{user_id}"))
+    try:
+        return bool(await get_redis().exists(f"presence:{user_id}"))
+    except Exception as e:
+        logger.warning("Redis unreachable for is_online(%s): %s", user_id, e)
+        return False

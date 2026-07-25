@@ -9,6 +9,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'state/app_state.dart';
 import 'state/call_manager.dart';
 import 'storage/secure_store.dart';
+import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'theme/locale_controller.dart';
 import 'theme/theme_mode_controller.dart';
@@ -102,8 +103,63 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
     if (callStatus == CallStatus.incomingRinging) return const IncomingCallScreen();
     if (callStatus != CallStatus.idle) return const InCallScreen();
 
-    return context.watch<AppState>().connected
-        ? const ContactsScreen()
-        : const SetupScreen();
+    final appState = context.watch<AppState>();
+    final screen = appState.connected ? const ContactsScreen() : const SetupScreen();
+    // isReconnecting only ever goes true once connect() has succeeded at
+    // least once (see RelayClient), so this never shows over SetupScreen.
+    if (!appState.isReconnecting) return screen;
+    return Stack(children: [screen, const _ReconnectingBanner()]);
+  }
+}
+
+/// Small floating pill shown while a dropped socket is mid-backoff (see
+/// RelayClient's exponential-backoff reconnect). Purely informational —
+/// there's nothing for the user to do, the socket retries itself.
+class _ReconnectingBanner extends StatelessWidget {
+  const _ReconnectingBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final loc = AppLocalizations.of(context)!;
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: c.gold,
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.15),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 2, color: c.surface),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                loc.commonReconnecting,
+                style: TextStyle(
+                  color: c.surface,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

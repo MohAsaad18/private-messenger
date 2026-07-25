@@ -581,6 +581,17 @@ account-creation-and-click-through, not debugging.
    contains `"http"` as its first four characters.
 10. Confirm it's alive: `curl https://your-app.up.railway.app/health`
     should return `{"status":"ok"}`.
+11. **Prevent spindown**: Railway's free tier spins down a service after
+    a period of inactivity, which kills every open WebSocket connection
+    (both `/ws/relay` and `/ws/signaling`) out from under whoever's
+    connected. Set up a free external uptime monitor — e.g.
+    [uptimerobot.com](https://uptimerobot.com) — to `GET
+    https://your-app.up.railway.app/health` every 5 minutes. `/health`
+    is deliberately cheap (no DB/Redis calls, just returns
+    `{"status":"ok"}` — see its docstring in `main.py`), so this keeps
+    the service looking active without adding real load. This doesn't
+    prevent Railway's own maintenance restarts, only tier-based
+    inactivity spindown.
 
 ### 3. Update the mobile app and rebuild
 

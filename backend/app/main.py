@@ -87,6 +87,10 @@ app = FastAPI(title="Private Messenger Relay", lifespan=lifespan)
 METERED_API_KEY = os.environ.get("METERED_API_KEY", "")
 METERED_DOMAIN = os.environ.get("METERED_DOMAIN", "")  # e.g. "your-app-name.metered.live"
 
+# .allow() never raises — see RedisRateLimiter in redis_client.py, which
+# catches its own Redis exceptions and falls back to an in-memory sliding
+# window. A Redis outage degrades rate limiting to per-process-only; it
+# never turns into a 500 for whoever's calling these endpoints.
 register_limiter = RedisRateLimiter("register", max_requests=30)
 bundle_limiter = RedisRateLimiter("bundle", max_requests=30)
 turn_limiter = RedisRateLimiter("turn", max_requests=30)
@@ -257,10 +261,11 @@ async def message_relay(websocket: WebSocket, user_id: str):
     await websocket.accept()
     connected_devices[user_id] = websocket
     logger.info("relay connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
-    try:
-        await redis_client.set_online(user_id)
-    except Exception:
-        pass  # presence is best-effort infra, never block message relay
+    # redis_client's presence/rate-limit functions catch their own Redis
+    # exceptions and fall back to safe in-process behavior (see that
+    # module's docstring) — Redis is optional infra, never awaited here
+    # as something that could fail this connection.
+    await redis_client.set_online(user_id)
 
     # Flush anything queued while this user was offline.
     async with async_session() as session:
@@ -322,10 +327,7 @@ async def message_relay(websocket: WebSocket, user_id: str):
             "relay disconnect: %s closed (evicted=%s, tracked=%d)",
             user_id, evicted, len(connected_devices),
         )
-        try:
-            await redis_client.set_offline(user_id)
-        except Exception:
-            pass
+        await redis_client.set_offline(user_id)
 
 
 @app.websocket("/ws/signaling/{user_id}")

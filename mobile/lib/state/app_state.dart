@@ -40,6 +40,11 @@ class AppState extends ChangeNotifier {
   bool get connected => _signal != null;
   String? lastError;
 
+  /// True while a dropped relay/signaling socket is mid-backoff, trying
+  /// to reconnect on its own (see relay_client.dart) — drives a small
+  /// "Reconnecting…" indicator in the UI.
+  bool get isReconnecting => _relay?.isReconnecting ?? false;
+
   /// Loads (or mints on first launch) this device's random user id.
   /// Falls back to an ephemeral in-memory id if secure storage is
   /// unavailable (host-side widget tests).
@@ -165,6 +170,10 @@ class AppState extends ChangeNotifier {
       await signal.uploadPrekeyBundle();
 
       final relay = RelayClient();
+      // RelayClient auto-retries a dropped socket with backoff on its
+      // own (see relay_client.dart) — this just surfaces that state to
+      // the UI so it can show a "Reconnecting…" indicator.
+      relay.onReconnectingChanged = (_) => notifyListeners();
       final wsBase = server.replaceFirst('http', 'ws');
       relay.connectMessageRelay(user, wsBase, onMessage: _onIncoming);
       relay.connectSignaling(user, wsBase, onSignal: _callManager.handleSignal);

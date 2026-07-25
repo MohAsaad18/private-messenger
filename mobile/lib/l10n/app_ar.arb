@@ -6,6 +6,7 @@
   "commonCancel": "إلغاء",
   "commonOk": "موافق",
   "commonCopy": "نسخ",
+  "commonReconnecting": "جارٍ إعادة الاتصال…",
 
   "setupWelcomeHeadline": "مرحبًا بك في أمان",
   "setupYourId": "معرّفك",
