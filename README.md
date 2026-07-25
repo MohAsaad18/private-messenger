@@ -6,16 +6,25 @@ non-negotiable: the server never sees plaintext or call audio.
 
 ## Backend (FastAPI relay)
 
+Needs Postgres + Redis reachable (DATABASE_URL / REDIS_URL — see Phase 6
+below; local dev has sensible defaults baked in, matching the containers
+below, so you don't need to export anything by hand):
+
 ```powershell
-cd backend
+cd infra
+docker compose up -d postgres redis    # local Postgres (port 5434) + Redis (port 6380)
+
+cd ..\backend
 python -m venv .venv            # already created
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-Port note: 8000 is occupied on this machine by another project's Docker
-container (Quran Coach API) and 8001 is blocked too (WinError 10013) —
-use 8765 for the relay.
+Port notes: 8000/8001 are occupied on this machine by other projects
+(WinError 10013 for 8001) — use 8765 for the relay. Postgres is mapped to
+host port 5434 and Redis to 6380 (not the usual 5432/6379) since both
+default ports were already taken by other projects' containers on this
+machine — see `infra/docker-compose.yml`'s comments.
 
 Smoke test (server must be running):
 
@@ -76,45 +85,24 @@ Rerunning against a phone that already has a session with the default
 peer has no session history for the phone's existing one) — pass a
 different id: `$env:PEER_BOB_ID='desktop-bob2'`.
 
-## TURN server (coturn, for NAT traversal when direct P2P fails)
+## TURN server (Metered.ca, for NAT traversal when direct P2P fails)
 
-```powershell
-cd infra
-docker compose up -d      # starts coturn, reads infra/.env
-```
+As of Phase 6 (see below), TURN is Metered.ca's hosted free tier, not a
+self-hosted coturn — the backend proxies Metered's REST API via
+`METERED_API_KEY`/`METERED_DOMAIN` (see Phase 6 for how to get these).
+Locally, drop them in `infra/.env` (gitignored — copy
+`infra/.env.example`) and the backend auto-loads them on startup, same
+convenience `TURN_SECRET` used to have. Without them set,
+`/turn_credentials` returns 503 and calls just run STUN-only — TURN is
+additive, never required for the app to work.
 
-`infra/.env` (gitignored — copy `infra/.env.example` and fill in) holds
-`TURN_SECRET` (a random shared secret, HMAC key for time-limited TURN
-credentials) and `TURN_EXTERNAL_IP` (the host's LAN IP — coturn is behind
-Docker's NAT, so without this it advertises its unreachable internal
-Docker bridge IP as the relay address instead of something a real client
-can reach; regenerate this if DHCP reassigns your IP, same as the backend
-LAN-IP note above).
-
-The backend auto-loads `TURN_SECRET` from `infra/.env` on startup (no
-export needed) and serves `/turn_credentials` — short-lived HMAC creds
-per the standard TURN REST API convention, never a shared static
-password. `WebRTCService` fetches these itself before each call and
-merges them into the ICE server list alongside STUN; if coturn isn't
-running, it just falls back to STUN-only rather than failing the call.
-
-Verify coturn itself is behaving (auth + external-IP relay-address
-remap) without needing a real call:
-
-```bash
-docker exec private-messenger-coturn turnutils_uclient -t -T -y \
-  -e <some-192.168.x.x-address> -u "<username>" -w "<credential>" -v 127.0.0.1
-```
-
-Look for `Received relay addr: <your LAN IP>:49xxx` in the output — if it
-instead shows a `172.x.x.x` Docker-internal address, `TURN_EXTERNAL_IP`
-isn't taking effect (see coturn.conf's comments — coturn's `-X`/
-`external-ip` remap silently no-ops if it discovers more than one local
-relay address, e.g. IPv4 + IPv6 both at once; `listening-ip=0.0.0.0`
-pins it to IPv4-only and fixes this).
-
-Tear down with `docker compose down` in `infra/` — doesn't touch anything
-outside the container per the "don't pollute the system" ask.
+coturn's files (`infra/coturn.conf`, the `coturn` service in
+`infra/docker-compose.yml`) are still present but no longer wired into
+the backend — kept in case you want fully-offline local TURN testing
+back (`docker compose up -d coturn` still starts it, it's just that
+nothing calls it anymore). See this file's git history before Phase 6
+if you want the old coturn-based `/turn_credentials` implementation and
+its HMAC-credential verification steps back.
 
 ## Machine-specific build notes (this dev machine)
 
@@ -488,6 +476,142 @@ Flutter default:
   construction (identical, standard `values-ar/` mechanism every
   localized Android app uses) rather than by a live screenshot the way
   the English label and the icon itself were.
+
+## Phase 6 — production deployment (Railway)
+
+Free-tier-only production deployment: Postgres/Redis replace the old
+in-memory dicts (data now survives restarts), TURN moved from
+self-hosted coturn to Metered.ca's hosted free tier, and the backend
+deploys to Railway. **Two things in this section need YOUR action** —
+creating accounts on Metered.ca and Railway isn't something that can be
+done on your behalf; everything else (all the code, the local testing)
+was done and verified ahead of time so these steps are just
+account-creation-and-click-through, not debugging.
+
+### What changed, code-side (already done, verified locally)
+
+- `backend/app/models.py` + `db.py`: three Postgres tables via async
+  SQLAlchemy (`users`, `one_time_prekeys`, `offline_messages`) replacing
+  the in-memory dicts. `DATABASE_URL` is required, no fallback — see
+  db.py's docstring for the `postgres://` → `postgresql+asyncpg://`
+  rewrite it does automatically (Railway, like most platforms, hands out
+  the former; asyncpg needs the latter).
+- `backend/app/redis_client.py`: rate limiting (a sliding-window sorted
+  set, correct across restarts/multiple instances, unlike the old
+  in-memory version) and a minimal presence marker (`REDIS_URL`,
+  required, no fallback). Nothing in the app UI reads presence yet — this
+  is infra for a future feature, not a claim that online status is shown
+  anywhere today.
+- `/turn_credentials` now proxies Metered.ca (`METERED_API_KEY` +
+  `METERED_DOMAIN`) instead of minting local coturn HMAC credentials —
+  returns Metered's response (a ready-to-use ICE server list) straight
+  through. `mobile/lib/calling/webrtc_service.dart`'s `buildIceServers()`
+  was updated to merge that list directly instead of constructing a
+  single TURN entry itself.
+- `/health` returns 200 (liveness only, no DB/Redis check — see its
+  docstring for why a deep check would be counterproductive for
+  Railway's restart policy).
+- `backend/railway.toml` + `backend/Procfile`: start command reads
+  Railway's `$PORT` automatically; healthcheck points at `/health`.
+- **A real bug found and fixed along the way**: both WebSocket handlers
+  had a stale-disconnect race — `connected_devices.pop(user_id, None)`
+  removed by key alone, so if the same user_id reconnected (e.g. an app
+  restart) before an old disconnect event was processed, the OLD
+  disconnect handler could evict the NEW live connection. This
+  pre-existed the Postgres migration but Postgres's added connect-time
+  latency widened the race enough that the mobile e2e "protocol state
+  survives a restart" test started losing it intermittently — caught
+  that way, fixed by checking the socket is still the one on file before
+  popping it (see main.py's `WebSocketDisconnect` handlers).
+- Verified locally end-to-end against real Postgres + Redis containers
+  (`infra/docker-compose.yml`): registered a user, force-killed the
+  backend process (not a graceful shutdown), restarted it fresh, and
+  confirmed the exact same identity key / prekey were still there —
+  proving the persistence requirement, not just trusting the code. Ran
+  the real mobile Signal Protocol e2e suite against it (all passing),
+  `security_review.py` re-verified (8/8 checks — see its docstring for
+  what changed: it now inspects Postgres directly instead of in-memory
+  dicts for the two tables that replaced them), and `test_relay.py`
+  extended with a Redis-backed rate-limit check (still passes: 30
+  requests allowed, the 31st+ correctly 429'd).
+
+### What you need to do
+
+**1. Metered.ca (TURN) — do this first, it's quick**
+
+1. Sign up at [metered.ca](https://metered.ca) (free tier — 20GB/month
+   TURN relay at time of writing, plenty for testing/small-scale use).
+2. In their dashboard, create a TURN app. Note two things: the API key,
+   and the domain it gives you (looks like
+   `your-app-name.metered.live`).
+3. You'll set these as `METERED_API_KEY` and `METERED_DOMAIN` on Railway
+   in step 2 below. For local testing in the meantime, drop them in
+   `infra/.env` instead (gitignored, auto-loaded — see the TURN section
+   above).
+
+**2. Railway (backend + Postgres + Redis)**
+
+1. Push this repo to GitHub if it isn't already (Railway deploys from a
+   GitHub repo).
+2. Sign up at [railway.app](https://railway.app) (free tier covers this
+   comfortably for testing/small-scale use — check their current limits,
+   they change over time).
+3. New Project → Deploy from GitHub repo → select this repo.
+4. **Important**: this repo also has `mobile/` and `infra/` — in the new
+   service's Settings → set **Root Directory** to `backend`, otherwise
+   Railway's Nixpacks builder won't find `requirements.txt`/
+   `railway.toml` where it expects them.
+5. In the same project, click **+ New** → **Database** → **Add
+   PostgreSQL**. Railway provisions it and automatically sets
+   `DATABASE_URL` on services in the project (you don't need to copy/
+   paste a connection string yourself).
+6. **+ New** → **Database** → **Add Redis**, same automatic `REDIS_URL`
+   wiring.
+7. On the backend service → Variables, add `METERED_API_KEY` and
+   `METERED_DOMAIN` (from step 1). Leave `DATABASE_URL`/`REDIS_URL`/
+   `PORT` alone — Railway manages those.
+8. Deploy (Railway does this automatically on push once connected, or
+   trigger it manually from the dashboard). Watch the build logs for
+   `Uvicorn running` — same line you'd see locally.
+9. Settings → Networking → **Generate Domain** to get a public
+   `https://something.up.railway.app` URL. HTTPS/WSS is handled by
+   Railway's edge automatically — no code changes needed, and the app's
+   own `http://` → `ws://` URL-scheme rewrite (in `AppState.connect`)
+   already handles `https://` → `wss://` the same way, since `"https"`
+   contains `"http"` as its first four characters.
+10. Confirm it's alive: `curl https://your-app.up.railway.app/health`
+    should return `{"status":"ok"}`.
+
+### 3. Update the mobile app and rebuild
+
+1. Edit `mobile/lib/config.dart`'s `defaultRelayUrl` to your real
+   `https://...railway.app` URL from step 2.9.
+2. `cd mobile; flutter build apk --release` (see Phase 5's "Signed
+   release APK" section above for the signing prerequisites if you
+   haven't set those up yet).
+3. Install on a device: `adb install build\app\outputs\flutter-apk\app-release.apk`.
+
+### 4. End-to-end verification (once you've done steps 1-3)
+
+- Two devices/emulators, both pointed at the Railway URL (not
+  localhost): register, add each other, send a message, confirm it
+  delivers.
+- Prove persistence for real: send a message to an offline contact,
+  restart the Railway service (Railway's dashboard → the service →
+  Restart, or just redeploy), then bring that contact online — the
+  message should still arrive, now from Postgres instead of a wiped
+  in-memory dict.
+- Place a call between the two devices — Metered.ca's TURN should be in
+  the ICE candidate list (flutter_webrtc doesn't expose which candidate
+  type won without extra instrumentation, but the call connecting at all
+  across two networks that can't reach each other directly is the
+  practical proof TURN worked).
+- `curl https://your-app.up.railway.app/health` → 200.
+
+I can't complete steps 1-2 myself (account creation is outside what I do
+autonomously) or the live verification in step 4 (nothing to verify
+against until steps 1-3 are done) — but once you've got a Railway URL
+and Metered credentials, send them over and I can pick up from step 3.
 
 ## Tracked issues
 

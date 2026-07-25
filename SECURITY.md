@@ -6,6 +6,21 @@ message content, decrypted receipt data, or private key material — in
 its logs, its in-memory state, or anything it writes to disk. This is
 architecture.md's privacy principle #1 and #2 made testable.
 
+**Update (Phase 6, same day):** the backend migrated from in-memory
+dicts to Postgres + Redis (see README's "Phase 6 — production
+deployment" section). `backend/security_review.py` was rewritten
+accordingly — it now drives the live server over real HTTP/WebSocket
+connections (like `test_relay.py` does) and inspects Postgres directly
+for the two tables that replaced `public_keys`/`offline_queue`, rather
+than using an in-process TestClient against module-level dicts (that
+combination fought Windows' async internals in ways not worth chasing —
+see the script's own docstring). Re-run: **8/8 checks pass** against the
+new storage layer; the findings below (no plaintext/key material
+anywhere) still hold, just verified against the new architecture instead
+of the old one. The specific mechanism described immediately below (in-
+process TestClient reading module dicts) is now historical — kept for
+the narrative, not as current instructions to reproduce.
+
 Reviewed 2026-07-25 against the codebase as of this commit. Two
 independent checks were run, both reproducible:
 

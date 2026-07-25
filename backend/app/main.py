@@ -298,4 +298,6 @@ async def call_signaling(websocket: WebSocket, user_id: str):
             if recipient_ws:
                 await recipient_ws.send_json({"from": user_id, **data})
     except WebSocketDisconnect:
-        connected_devices.pop(f"call:{user_id}", None)
+        # Same stale-disconnect guard as message_relay above.
+        if connected_devices.get(f"call:{user_id}") is websocket:
+            connected_devices.pop(f"call:{user_id}", None)

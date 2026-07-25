@@ -228,6 +228,12 @@ void main() {
     await alice2.signal.initialize();
     alice2.relay.connectMessageRelay(alice2.userId, wsBase,
         onMessage: (from, ciphertext) => alice2._inbox.add((from, ciphertext)));
+    // connectMessageRelay doesn't await the socket actually being open
+    // (WebSocketChannel.connect() returns immediately, connects lazily) —
+    // give the server a moment to accept and register it before Bob
+    // sends, same as the offline-delivery test above does for the
+    // analogous race.
+    await Future<void>.delayed(const Duration(milliseconds: 500));
 
     // The revived session must still decrypt new messages from Bob…
     const afterMsg = 'delivered after restart';
