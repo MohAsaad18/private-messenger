@@ -1,0 +1,65 @@
+"""Postgres tables replacing the old in-memory dicts. Every column here
+holds public key material or opaque ciphertext only — see main.py's
+module docstring and SECURITY.md for why that's a hard rule, not just a
+convention.
+"""
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+class User(Base):
+    """A registered device's public prekey bundle (minus the one-time
+    prekeys, which live in their own table since they're consumed
+    individually). Re-registering (POST /register_keys again) overwrites
+    this row — see main.py's register_keys."""
+
+    __tablename__ = "users"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    identity_key: Mapped[str] = mapped_column(Text)
+    signed_prekey_id: Mapped[int] = mapped_column(Integer)
+    signed_prekey: Mapped[str] = mapped_column(Text)
+    signed_prekey_signature: Mapped[str] = mapped_column(Text)
+    registration_id: Mapped[int] = mapped_column(Integer)
+    device_id: Mapped[int] = mapped_column(Integer)
+
+
+class OneTimePrekey(Base):
+    """One row per unused one-time prekey. `id` is the Signal-protocol
+    prekey id the client itself chose (sequential 0..99 per generation
+    batch — see mobile/lib/crypto/signal_service.dart's generatePreKeys),
+    not a surrogate row id: it's part of the primary key together with
+    user_id, since a client's own prekey ids only need to be unique to
+    that client. GET /prekey_bundle/{id} consumes (deletes) the
+    lowest-id row for a user, matching the original in-memory pool's
+    FIFO order — client ids are assigned sequentially starting at 0, so
+    lowest-id-first is oldest-first."""
+
+    __tablename__ = "one_time_prekeys"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key_data: Mapped[str] = mapped_column(Text)
+
+
+class OfflineMessage(Base):
+    """A relayed message queued because the recipient wasn't connected.
+    `payload` is the JSON-encoded {"from": sender_id, "ciphertext": ...}
+    envelope exactly as it would have been sent over the WebSocket —
+    stored verbatim, never parsed or inspected (same opacity guarantee
+    the live relay path has)."""
+
+    __tablename__ = "offline_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    recipient_id: Mapped[str] = mapped_column(String, index=True)
+    payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

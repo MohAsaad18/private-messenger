@@ -1,12 +1,15 @@
-/// Verifies WebRTCService.buildIceServers() against the LIVE backend +
-/// coturn (see infra/docker-compose.yml) — same "hit the real thing, no
-/// mocks" approach as the rest of this project's e2e tests. This is the
-/// one piece of calling that's testable without a real device: pure
-/// HTTP+JSON, no native WebRTC involved.
+/// Verifies WebRTCService.buildIceServers() against the LIVE backend —
+/// same "hit the real thing, no mocks" approach as the rest of this
+/// project's e2e tests. This is the one piece of calling that's testable
+/// without a real device: pure HTTP+JSON, no native WebRTC involved.
 ///
-/// Prerequisites: backend on RELAY_HTTP (default http://127.0.0.1:8765)
-/// and `docker compose up -d` run in infra/ so /turn_credentials has a
-/// TURN_SECRET to work with.
+/// Prerequisite: backend on RELAY_HTTP (default http://127.0.0.1:8765).
+/// TURN (Metered.ca, via METERED_API_KEY/METERED_DOMAIN — see README's
+/// "Production deployment" section) is optional: without it configured,
+/// /turn_credentials returns 503 and buildIceServers() falls back to
+/// STUN-only, which the second test below tolerates rather than requires
+/// — this suite doesn't assume any particular machine has real Metered
+/// credentials set up.
 library;
 
 import 'dart:io';
@@ -24,28 +27,38 @@ void main() {
     expect(servers.single['urls'], contains('stun:'));
   });
 
-  test('STUN + TURN when the backend has coturn configured', () async {
+  test('Google STUN is always present, plus whatever TURN the backend has',
+      () async {
     final service = WebRTCService()..serverUrl = httpBase;
     final servers = await service.buildIceServers();
 
-    expect(servers, hasLength(2), reason: 'expected STUN + TURN — is coturn '
-        'running? (docker compose up -d in infra/)');
+    // The STUN floor this class adds itself, regardless of TURN config.
+    final stun = servers.firstWhere(
+      (s) => s['urls'] == 'stun:stun.google.com:19302',
+      orElse: () => <String, dynamic>{},
+    );
+    expect(stun, isNotEmpty, reason: 'Google STUN must always be present');
 
-    final stun = servers.firstWhere((s) => (s['urls'] as String).startsWith('stun:'));
-    expect(stun['urls'], 'stun:stun.google.com:19302');
+    if (servers.length == 1) {
+      // Backend has no METERED_API_KEY/METERED_DOMAIN configured on
+      // whatever machine is running this test — the documented,
+      // graceful fallback, not a failure.
+      return;
+    }
 
-    final turn = servers.firstWhere((s) => s['urls'] is List);
-    final urls = (turn['urls'] as List).cast<String>();
-    expect(urls, hasLength(2));
-    expect(urls[0], startsWith('turn:'));
-    expect(urls[0], contains('transport=udp'));
-    expect(urls[1], contains('transport=tcp'));
-    // Host in the turn: URL must match the backend's own host — no
-    // separate TURN address ever needs configuring on the client.
-    final backendHost = Uri.parse(httpBase).host;
-    expect(urls[0], contains(backendHost));
-    expect(turn['username'], isNotEmpty);
-    expect(turn['credential'], isNotEmpty);
+    // Backend proxied a real Metered.ca response: every additional entry
+    // should look like a usable ICE server (has `urls`; TURN entries
+    // also carry credentials).
+    for (final server in servers.skip(1)) {
+      expect(server['urls'], isNotNull);
+      final urls = server['urls'];
+      final isTurn = (urls is String && urls.startsWith('turn:')) ||
+          (urls is List && urls.any((u) => (u as String).startsWith('turn:')));
+      if (isTurn) {
+        expect(server['username'], isNotEmpty);
+        expect(server['credential'], isNotEmpty);
+      }
+    }
   });
 
   test('falls back to STUN-only gracefully against an unreachable backend',

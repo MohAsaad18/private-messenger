@@ -1,4 +1,9 @@
 services:
+  # No longer wired into the backend (which now proxies Metered.ca for
+  # TURN in both local dev and production — see main.py's
+  # /turn_credentials and README's deployment section) but left running
+  # here in case you want it back for fully-offline local testing; the
+  # backend just won't call it unless you revive TURN_SECRET-based code.
   coturn:
     image: coturn/coturn:4.15.0
     container_name: private-messenger-coturn
@@ -18,3 +23,37 @@ services:
       - "3478:3478/udp"
       - "3478:3478/tcp"
       - "49160-49200:49160-49200/udp"
+
+  # Local stand-in for Railway's Postgres addon. Password is fixed and
+  # not secret on purpose — this only ever listens on localhost for local
+  # dev/testing; the real deployment gets a real DATABASE_URL from
+  # Railway instead of this file.
+  postgres:
+    image: postgres:16
+    container_name: private-messenger-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: private_messenger
+    ports:
+      # Host port 5434, not 5432/5433 — both already taken by other
+      # projects' containers on this dev machine. db.py's local-dev
+      # default DATABASE_URL matches this.
+      - "5434:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  # Local stand-in for Railway's Redis addon.
+  redis:
+    image: redis:7
+    container_name: private-messenger-redis
+    restart: unless-stopped
+    ports:
+      # Host port 6380 — 6379 already taken by another project's
+      # container on this dev machine. redis_client.py's local-dev
+      # default REDIS_URL matches this.
+      - "6380:6379"
+
+volumes:
+  pg_data:

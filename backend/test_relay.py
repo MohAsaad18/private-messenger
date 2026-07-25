@@ -10,15 +10,11 @@ Verifies, against a locally running server:
 Run:  python test_relay.py   (server must be up on 127.0.0.1:8000)
 """
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
 import os
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import websockets
 
@@ -37,15 +33,23 @@ def check(name: str, ok: bool, detail: str = ""):
     print(f"[{PASS if ok else FAIL}] {name}" + (f" — {detail}" if detail else ""))
 
 
-def http_json(method: str, path: str, body: dict | None = None):
+def http_json(method: str, path: str, body: dict | None = None, allow_error: bool = False):
     req = urllib.request.Request(
         BASE_HTTP + path,
         method=method,
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req) as resp:
-        return resp.status, json.loads(resp.read())
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        if not allow_error:
+            raise
+        try:
+            return e.code, json.loads(e.read())
+        except json.JSONDecodeError:
+            return e.code, None
 
 
 async def test_register_and_fetch_keys():
@@ -123,42 +127,30 @@ async def test_signaling():
         check("signaling relays ICE candidate", ice["type"] == "ice" and ice["payload"]["candidate"] == "FAKE_ICE")
 
 
-def _read_turn_secret() -> str | None:
-    env_path = Path(__file__).resolve().parents[1] / "infra" / ".env"
-    if not env_path.exists():
-        return None
-    for line in env_path.read_text().splitlines():
-        line = line.strip()
-        if line.startswith("TURN_SECRET="):
-            return line.split("=", 1)[1].strip()
-    return None
-
-
 async def test_turn_credentials():
-    """Verifies /turn_credentials mints a REST-API-style credential that
-    independently recomputing the same HMAC (using the secret straight
-    from infra/.env, not via the server) reproduces exactly — proves the
-    endpoint's crypto is actually correct, not just that some string came
-    back. Skips gracefully if infra/.env (and therefore coturn) isn't set
-    up on this machine."""
-    secret = _read_turn_secret()
-    if secret is None:
-        check("turn_credentials skipped (infra/.env not present)", True)
+    """/turn_credentials proxies Metered.ca (METERED_API_KEY +
+    METERED_DOMAIN env vars — see main.py's get_turn_credentials). Since
+    those aren't real secrets checked into this repo, this test can only
+    verify the graceful-degradation contract locally: unconfigured means
+    503, not a crash, so callers fall back to STUN-only. If you've set
+    METERED_API_KEY/METERED_DOMAIN in this shell (e.g. testing a real
+    deployment config before pushing it), it additionally verifies a real
+    proxied response comes back shaped like a usable ICE server list."""
+    configured = bool(os.environ.get("METERED_API_KEY")) and bool(
+        os.environ.get("METERED_DOMAIN")
+    )
+    status, body = http_json("GET", "/turn_credentials", allow_error=True)
+
+    if not configured:
+        check("turn_credentials returns 503 when unconfigured (STUN-only fallback)",
+              status == 503)
         return
 
-    status, body = http_json("GET", "/turn_credentials")
-    check("turn_credentials returns 200 with expected shape",
-          status == 200 and {"username", "credential", "ttl", "port"} <= body.keys())
-
-    expected = base64.b64encode(
-        hmac.new(secret.encode(), body["username"].encode(), hashlib.sha1).digest()
-    ).decode()
-    check("turn_credentials HMAC matches independently-computed value",
-          body["credential"] == expected)
-
-    expiry = int(body["username"].split(":", 1)[0])
-    check("turn_credentials username expiry is in the future",
-          expiry > int(time.time()))
+    check("turn_credentials returns 200 when configured", status == 200)
+    check("turn_credentials response is a non-empty list of ICE servers",
+          isinstance(body, list) and len(body) > 0)
+    check("turn_credentials entries look like ICE server dicts",
+          all("urls" in entry for entry in body))
 
 
 async def test_rate_limit():

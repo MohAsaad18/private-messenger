@@ -2,6 +2,18 @@ fastapi==0.115.0
 uvicorn[standard]==0.30.6
 websockets==13.1
 pydantic==2.13.4
-# Test-only: test_relay.py uses websockets directly (above); httpx backs
-# FastAPI's TestClient, used by security_review.py's in-process audit.
+# Runtime: backs FastAPI's TestClient (security_review.py's in-process
+# audit) AND, since the production deployment, the live Metered.ca TURN
+# proxy in main.py's /turn_credentials. test_relay.py uses websockets
+# directly (above) rather than this.
 httpx==0.28.1
+# Postgres (users/one_time_prekeys/offline_messages — see models.py),
+# async via asyncpg. DATABASE_URL is required (db.py has no in-memory
+# fallback) — local dev uses the Postgres container in
+# infra/docker-compose.yml.
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.31.0
+# Redis-backed rate limiting + presence (redis_client.py), replacing the
+# old in-memory RateLimiter. REDIS_URL is required — local dev uses the
+# Redis container in infra/docker-compose.yml.
+redis==5.2.1

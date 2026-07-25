@@ -8,13 +8,13 @@ import 'package:http/http.dart' as http;
 /// backend only ever sees SDP/ICE signaling over /ws/signaling, never
 /// audio, regardless of which path the media ends up taking.
 ///
-/// STUN is Google's public server. TURN, when reachable, comes from the
-/// coturn instance in infra/ (see infra/docker-compose.yml) — credentials
-/// are minted per-call by the backend's /turn_credentials endpoint (short-
-/// lived HMAC creds, never a shared static password) and merged into the
-/// ICE server list here. If the backend has no TURN configured, or the
-/// fetch fails for any reason, calls still work STUN-only — TURN is
-/// additive, never a hard dependency.
+/// STUN is Google's public server, always included as a floor. TURN comes
+/// from Metered.ca — the backend's /turn_credentials proxies Metered's API
+/// (METERED_API_KEY stays server-side, never in this app) and returns a
+/// ready-to-use list of ICE server entries, which get merged in here as-is.
+/// If the backend has no TURN configured, or the fetch fails for any
+/// reason, calls still work STUN-only — TURN is additive, never a hard
+/// dependency.
 ///
 /// This class has no idea signaling exists: it hands SDP/ICE data OUT via
 /// callbacks and takes it IN via method calls. CallManager (lib/state/
@@ -64,20 +64,15 @@ class WebRTCService {
           .get(Uri.parse('$base/turn_credentials'))
           .timeout(const Duration(seconds: 3));
       if (resp.statusCode != 200) return servers;
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final host = Uri.parse(base).host;
-      final port = data['port'] as int? ?? 3478;
-      servers.add({
-        'urls': [
-          'turn:$host:$port?transport=udp',
-          'turn:$host:$port?transport=tcp',
-        ],
-        'username': data['username'],
-        'credential': data['credential'],
-      });
+      // Metered.ca returns a ready-to-use list of ICE server entries
+      // (STUN + TURN over multiple transports, each with its own
+      // short-lived credential) — the backend proxies that straight
+      // through, so just merge it in as-is.
+      final data = jsonDecode(resp.body) as List<dynamic>;
+      servers.addAll(data.cast<Map<String, dynamic>>());
     } catch (_) {
-      // TURN unavailable (coturn not running, network hiccup, backend on
-      // an older version without the endpoint) — STUN-only is still a
+      // TURN unavailable (not configured, network hiccup, backend on an
+      // older version without the endpoint) — STUN-only is still a
       // working call for most NAT types, so just proceed without it.
     }
     return servers;

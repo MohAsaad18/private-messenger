@@ -5,6 +5,7 @@ import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../config.dart';
 import '../crypto/key_backup.dart';
 import '../crypto/signal_service.dart';
 import '../messaging/wire_payload.dart';
@@ -35,7 +36,7 @@ class AppState extends ChangeNotifier {
 
   String? userId;
   String displayName = '';
-  String serverUrl = 'http://10.0.2.2:8765';
+  String serverUrl = defaultRelayUrl;
   bool get connected => _signal != null;
   String? lastError;
 
