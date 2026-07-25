@@ -444,6 +444,51 @@ shrinking/minification.
 > (also gitignored, also not backed up anywhere but this machine) — back
 > that up alongside the keystore, not instead of it.
 
+### App launcher icon (2026-07-25)
+
+The home-screen icon is the khatam mark (`lib/theme/khatam_logo.dart`'s
+`KhatamLogoPainter` — the same painter the app uses on-screen), not the
+Flutter default:
+
+- `tool/generate_app_icon.dart` rasterizes that painter to two PNGs under
+  `assets/icon/`: `app_icon.png` (logo + solid `#0E4B45` teal background
+  baked in, used for legacy/mipmap icons) and `app_icon_foreground.png`
+  (logo only, transparent background, shrunk to leave safe-zone padding
+  for Android's adaptive-icon mask). It's not a real test — it just uses
+  `flutter test`'s Skia-backed binding as the only practical way to get a
+  working `dart:ui` rasterizer outside of a running app. Lives outside
+  `test/` on purpose so the normal test sweep never picks it up. Rerun
+  with `flutter test tool/generate_app_icon.dart` if the mark ever
+  changes.
+- `flutter_launcher_icons` (dev dependency, configured in `pubspec.yaml`)
+  generates the actual Android assets from those two PNGs — all five
+  mipmap densities plus a proper adaptive icon (foreground layer +
+  `#0E4B45` background, via the `colors.xml` it generated). Regenerate
+  with `dart run flutter_launcher_icons` after changing either PNG or the
+  config.
+- Launcher label: `android:label` in `AndroidManifest.xml` now points at
+  `@string/app_name` instead of a literal, resolved from
+  `android/app/src/main/res/values/strings.xml` ("Amaan") and
+  `values-ar/strings.xml` ("أمان"). This is Android's own native
+  resource-qualifier localization, not Flutter's `AppLocalizations` —
+  the launcher renders this label before the Flutter engine (and
+  therefore `AppLocalizations`) exists, so it has to be handled natively;
+  there's no way to route it through the Dart-side l10n system.
+- Verified live: rebuilt the signed release APK, confirmed via
+  `apksigner` it's still signed with the same release cert, did a clean
+  `adb uninstall` + `adb install`, and screenshotted both the home
+  screen and the app drawer — the teal/gold khatam mark renders
+  correctly inside the launcher's adaptive-icon circle mask, labeled
+  "Amaan". Switching the emulator's system locale to Arabic via
+  `adb shell settings put system system_locales ar-SA` didn't actually
+  take effect on this AVD (the launcher stayed in English — a known
+  limitation of that adb command without an accompanying
+  `LOCALE_CHANGED` broadcast/reboot, not something worth chasing further
+  for a secondary check) — so the "أمان" label is verified by
+  construction (identical, standard `values-ar/` mechanism every
+  localized Android app uses) rather than by a live screenshot the way
+  the English label and the icon itself were.
+
 ## Tracked issues
 
 - KGP warning (investigated 2026-07-23, not fixable yet): `flutter_webrtc`

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen launcher label. This is Android's own resource-qualifier
+         localization (values/ vs values-ar/), not Flutter's AppLocalizations
+         — the launcher renders this before the Flutter engine (and therefore
+         AppLocalizations) exists, so it has to be handled natively. -->
+    <string name="app_name">Amaan</string>
+</resources>

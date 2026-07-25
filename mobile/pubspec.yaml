@@ -37,6 +37,17 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.4
+
+# Generated from assets/icon/*.png (see tool/generate_app_icon.dart for how
+# those were rasterized from the khatam mark in lib/theme/khatam_logo.dart).
+# Regenerate with: dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/app_icon.png"
+  adaptive_icon_background: "#0E4B45"
+  adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
 
 # Build sqlite3's native library as SQLCipher so PRAGMA key encrypts the DB.
 hooks:
