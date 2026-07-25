@@ -84,7 +84,61 @@ void main() {
     });
   });
 
+  group('LocalDatabase contacts + display names', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('a freshly added contact with no name has a null display name', () {
+      db.addContact('bob');
+      expect(db.contacts(), ['bob']);
+      expect(db.displayName('bob'), isNull);
+    });
+
+    test('addContact stores the given display name', () {
+      db.addContact('bob', displayName: 'Bob');
+      expect(db.displayName('bob'), 'Bob');
+    });
+
+    test(
+        're-adding an existing contact with no name never clobbers an '
+        'existing one (the auto-add-on-incoming-message path)', () {
+      db.addContact('bob', displayName: 'Bob');
+      db.addContact('bob'); // e.g. another message arrives from bob
+      expect(db.displayName('bob'), 'Bob');
+    });
+
+    test('re-adding an existing contact with a new name overwrites it '
+        '(explicit rename)', () {
+      db.addContact('bob', displayName: 'Bob');
+      db.addContact('bob', displayName: 'Bobby');
+      expect(db.displayName('bob'), 'Bobby');
+    });
+
+    test('unknown user id has a null display name, not an error', () {
+      expect(db.displayName('nobody'), isNull);
+    });
+  });
+
   group('LocalDatabase schema migration', () {
+    test('opening a pre-display-name database adds the new column', () {
+      final dir = Directory.systemTemp.createTempSync('pm_migration_test');
+      final dbPath = p.join(dir.path, 'legacy_contacts.db');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final legacy = LocalDatabase.open(dbPath, _fixedKeyHex);
+      legacy.close();
+      _rewriteContactsAsLegacySchema(dbPath, _fixedKeyHex);
+
+      final reopened = LocalDatabase.open(dbPath, _fixedKeyHex);
+      addTearDown(reopened.close);
+
+      // Would throw if display_name wasn't added by migration.
+      reopened.addContact('bob', displayName: 'Bob');
+      expect(reopened.displayName('bob'), 'Bob');
+    });
+
     test('opening a pre-receipts database adds the new columns', () {
       final dir = Directory.systemTemp.createTempSync('pm_migration_test');
       final dbPath = p.join(dir.path, 'legacy.db');
@@ -131,5 +185,15 @@ void _rewriteAsLegacySchema(String path, String keyHex) {
       body TEXT NOT NULL,
       ts INTEGER NOT NULL);
   ''');
+  raw.close();
+}
+
+/// Same idea as [_rewriteAsLegacySchema], for `contacts` shaped like the
+/// schema before display names existed.
+void _rewriteContactsAsLegacySchema(String path, String keyHex) {
+  final raw = sqlite3.open(path);
+  raw.execute('PRAGMA key = "x\'$keyHex\'"');
+  raw.execute('DROP TABLE contacts');
+  raw.execute('CREATE TABLE contacts (user_id TEXT PRIMARY KEY);');
   raw.close();
 }

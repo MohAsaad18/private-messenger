@@ -12,6 +12,12 @@ import 'settings_screen.dart';
 
 /// Contact list + add-contact field. Contacts also appear automatically
 /// when someone messages us first.
+///
+/// Raw user ids are the lookup key (unguessable, anti-discovery — see
+/// validation.dart) but must never be what's SHOWN: every contact has a
+/// local-only display name (LocalDatabase.displayName), and this screen
+/// (along with chat_screen.dart) always renders that, falling back to a
+/// localized "Unknown" placeholder rather than the id when none is set.
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
 
@@ -21,29 +27,72 @@ class ContactsScreen extends StatefulWidget {
 
 class _ContactsScreenState extends State<ContactsScreen> {
   final _addController = TextEditingController();
+  final _addNameController = TextEditingController();
 
   void _add() {
     final loc = AppLocalizations.of(context)!;
     final id = _addController.text.trim();
+    final name = _addNameController.text.trim();
     final error = validateUserId(id, loc) ??
         (id == context.read<AppState>().userId
             ? loc.contactsOwnIdError
-            : null);
+            : null) ??
+        validateDisplayName(name, loc);
     if (error != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error)));
       return;
     }
-    context.read<AppState>().addContact(id);
+    context.read<AppState>().addContact(id, displayName: name);
     _addController.clear();
+    _addNameController.clear();
   }
 
   void _openChat(String peer) => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => ChatScreen(peer: peer)),
       );
 
-  String _initials(String id) =>
-      id.length >= 2 ? id.substring(0, 2).toUpperCase() : id.toUpperCase();
+  /// Prompts for a name on an unnamed contact — the "or prompt the user
+  /// to set one" half of never showing a raw id (the other half is the
+  /// "Unknown" fallback text itself, in the list below).
+  Future<void> _promptDisplayName(String peer) async {
+    final loc = AppLocalizations.of(context)!;
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(loc.contactsSetNameTitle),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: loc.contactsAddNameHint),
+          onSubmitted: (v) => Navigator.of(dialogContext).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(loc.commonCancel),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: Text(loc.contactsSetNameSave),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final error = validateDisplayName(name, loc);
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    context.read<AppState>().addContact(peer, displayName: name);
+  }
+
+  String _initials(String label) =>
+      label.length >= 2 ? label.substring(0, 2).toUpperCase() : label.toUpperCase();
 
   String _formatTime(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -70,25 +119,44 @@ class _ContactsScreenState extends State<ContactsScreen> {
       ),
       body: Column(
         children: [
-          if (contacts.isNotEmpty) _StoryRow(contacts: contacts, onTap: _openChat),
+          if (contacts.isNotEmpty)
+            _StoryRow(
+              contacts: contacts,
+              nameFor: state.displayNameFor,
+              unknownLabel: loc.contactsUnknownContact,
+              onTap: _openChat,
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _addController,
-                    // User ids are always [a-z0-9] — keep them LTR to
-                    // type/edit cleanly even when the rest of the UI is RTL.
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(
-                      labelText: loc.contactsAddByIdLabel,
-                    ),
-                    onSubmitted: (_) => _add(),
+                TextField(
+                  controller: _addController,
+                  // User ids are always [a-z0-9] — keep them LTR to
+                  // type/edit cleanly even when the rest of the UI is RTL.
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: loc.contactsAddByIdLabel,
                   ),
+                  onSubmitted: (_) => _add(),
                 ),
-                const SizedBox(width: 8),
-                IconButton(onPressed: _add, icon: const Icon(Icons.add)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _addNameController,
+                        decoration: InputDecoration(
+                          labelText: loc.contactsAddNameLabel,
+                          hintText: loc.contactsAddNameHint,
+                        ),
+                        onSubmitted: (_) => _add(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(onPressed: _add, icon: const Icon(Icons.add)),
+                  ],
+                ),
               ],
             ),
           ),
@@ -103,6 +171,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                     itemCount: contacts.length,
                     itemBuilder: (context, i) {
                       final peer = contacts[i];
+                      final name = state.displayNameFor(peer);
                       final msgs = state.messagesWith(peer);
                       final unread = state.unreadCount(peer);
                       return ListTile(
@@ -117,15 +186,38 @@ class _ContactsScreenState extends State<ContactsScreen> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Text(
-                            _initials(peer),
+                            _initials(name ?? loc.contactsUnknownContact),
                             style: Theme.of(context).textTheme.titleSmall?.copyWith(
                                   color: c.primary,
                                   fontWeight: FontWeight.w700,
                                 ),
                           ),
                         ),
-                        title: Text(peer,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                name ?? loc.contactsUnknownContact,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: name == null
+                                    ? TextStyle(
+                                        color: c.textMuted,
+                                        fontStyle: FontStyle.italic)
+                                    : null,
+                              ),
+                            ),
+                            if (name == null) ...[
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () => _promptDisplayName(peer),
+                                child: Icon(Icons.edit_outlined,
+                                    size: 14, color: c.gold),
+                              ),
+                            ],
+                          ],
+                        ),
                         subtitle: msgs.isEmpty
                             ? null
                             : Text(msgs.last.body,
@@ -184,9 +276,16 @@ class _ContactsScreenState extends State<ContactsScreen> {
 }
 
 class _StoryRow extends StatelessWidget {
-  const _StoryRow({required this.contacts, required this.onTap});
+  const _StoryRow({
+    required this.contacts,
+    required this.nameFor,
+    required this.unknownLabel,
+    required this.onTap,
+  });
 
   final List<String> contacts;
+  final String? Function(String peer) nameFor;
+  final String unknownLabel;
   final ValueChanged<String> onTap;
 
   @override
@@ -204,8 +303,9 @@ class _StoryRow extends StatelessWidget {
         itemCount: shown.length,
         itemBuilder: (context, i) {
           final peer = shown[i];
+          final label = nameFor(peer) ?? unknownLabel;
           final initials =
-              peer.length >= 2 ? peer.substring(0, 2).toUpperCase() : peer.toUpperCase();
+              label.length >= 2 ? label.substring(0, 2).toUpperCase() : label.toUpperCase();
           return GestureDetector(
             onTap: () => onTap(peer),
             child: Padding(
@@ -243,7 +343,7 @@ class _StoryRow extends StatelessWidget {
                   SizedBox(
                     width: 56,
                     child: Text(
-                      peer,
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,

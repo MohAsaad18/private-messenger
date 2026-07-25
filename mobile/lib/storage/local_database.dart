@@ -36,7 +36,8 @@ class LocalDatabase implements ProtocolStorage {
         name TEXT NOT NULL, device_id INTEGER NOT NULL, identity BLOB NOT NULL,
         PRIMARY KEY (name, device_id));
       CREATE TABLE IF NOT EXISTS contacts (
-        user_id TEXT PRIMARY KEY);
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT);
       CREATE TABLE IF NOT EXISTS messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         peer TEXT NOT NULL,
@@ -52,13 +53,14 @@ class LocalDatabase implements ProtocolStorage {
     return LocalDatabase._(db);
   }
 
-  /// Adds receipt columns to databases created before receipts existed.
-  /// (ADD COLUMN throws if the column is already there — ignore.)
+  /// Adds columns to databases created before they existed. (ADD COLUMN
+  /// throws if the column is already there — ignore.)
   static void _migrate(Database db) {
     for (final ddl in [
       'ALTER TABLE messages ADD COLUMN msg_id TEXT',
       'ALTER TABLE messages ADD COLUMN status INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE messages ADD COLUMN read_receipt_sent INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE contacts ADD COLUMN display_name TEXT',
     ]) {
       try {
         db.execute(ddl);
@@ -82,7 +84,7 @@ class LocalDatabase implements ProtocolStorage {
         CREATE TABLE identities (
           name TEXT NOT NULL, device_id INTEGER NOT NULL, identity BLOB NOT NULL,
           PRIMARY KEY (name, device_id));
-        CREATE TABLE contacts (user_id TEXT PRIMARY KEY);
+        CREATE TABLE contacts (user_id TEXT PRIMARY KEY, display_name TEXT);
         CREATE TABLE messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           peer TEXT NOT NULL, outgoing INTEGER NOT NULL,
@@ -188,8 +190,27 @@ class LocalDatabase implements ProtocolStorage {
           row['user_id'] as String,
       ];
 
-  void addContact(String userId) => _db.execute(
-      'INSERT OR IGNORE INTO contacts (user_id) VALUES (?)', [userId]);
+  /// Local nickname for [userId], or null if none is set yet. Set from the
+  /// device that added the contact — never sent to or read from the
+  /// server, same as message history (see architecture.md's privacy
+  /// principles). Each side of a contact relationship can (and often
+  /// will) have a different name for the other, same as WhatsApp.
+  String? displayName(String userId) {
+    final rs = _db.select(
+        'SELECT display_name FROM contacts WHERE user_id = ?', [userId]);
+    return rs.isEmpty ? null : rs.first['display_name'] as String?;
+  }
+
+  /// Adds [userId] as a contact, optionally with a local nickname.
+  /// Re-adding an existing contact with [displayName] == null (the
+  /// auto-add-on-incoming-message path — see AppState._onIncoming) never
+  /// clobbers a name already set; passing a non-null [displayName]
+  /// (explicit add/rename from ContactsScreen) always overwrites it.
+  void addContact(String userId, {String? displayName}) => _db.execute(
+      'INSERT INTO contacts (user_id, display_name) VALUES (?, ?) '
+      'ON CONFLICT (user_id) DO UPDATE SET '
+      'display_name = COALESCE(excluded.display_name, contacts.display_name)',
+      [userId, displayName]);
 
   void saveMessage(String peer,
           {required bool outgoing, required String body, String? msgId}) =>

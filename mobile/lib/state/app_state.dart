@@ -299,6 +299,11 @@ class AppState extends ChangeNotifier {
 
   List<String> get contacts => _db?.contacts() ?? const [];
 
+  /// Local nickname for [peer], or null if none is set — the UI must
+  /// never fall back to showing the raw id itself (see LocalDatabase.
+  /// displayName's docstring: this is local-only, like message history).
+  String? displayNameFor(String peer) => _db?.displayName(peer);
+
   List<ChatMessage> messagesWith(String peer) =>
       _db?.messages(peer) ?? const [];
 
@@ -307,8 +312,13 @@ class AppState extends ChangeNotifier {
   /// list's unread badge.
   int unreadCount(String peer) => _db?.pendingReadReceiptIds(peer).length ?? 0;
 
-  void addContact(String peer) {
-    _db?.addContact(peer);
+  /// Adds (or updates) a contact. [displayName] is optional so the
+  /// auto-add-on-incoming-message path (_onIncoming, below) can add a
+  /// contact without naming them — see LocalDatabase.addContact for the
+  /// exact never-clobber-an-existing-name semantics that makes that safe.
+  void addContact(String peer, {String? displayName}) {
+    final trimmed = displayName?.trim();
+    _db?.addContact(peer, displayName: (trimmed == null || trimmed.isEmpty) ? null : trimmed);
     notifyListeners();
   }
 

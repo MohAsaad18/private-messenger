@@ -64,9 +64,17 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final messages = context.watch<AppState>().messagesWith(widget.peer);
+    final state = context.watch<AppState>();
+    final messages = state.messagesWith(widget.peer);
+    final name = state.displayNameFor(widget.peer);
     final c = context.colors;
     final loc = AppLocalizations.of(context)!;
+    // This is a 1:1 chat — every incoming bubble in it is from widget.peer,
+    // so the header showing their display name (never the raw id, per
+    // ContactsScreen's same rule) is what covers "who sent this" for the
+    // whole screen; there's no per-bubble sender label to fix separately
+    // since this app has no group chats.
+    final label = name ?? loc.contactsUnknownContact;
 
     return Scaffold(
       appBar: AppBar(
@@ -83,7 +91,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 border: Border.all(color: c.gold, width: 2),
               ),
               child: Text(
-                _initials(widget.peer),
+                _initials(label),
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: c.primary,
                       fontWeight: FontWeight.w700,
@@ -92,8 +100,12 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(widget.peer,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: name == null
+                      ? const TextStyle(fontStyle: FontStyle.italic)
+                      : null),
             ),
           ],
         ),
