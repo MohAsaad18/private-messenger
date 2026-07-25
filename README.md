@@ -667,9 +667,10 @@ opens the right chat.
 
 - `google-services.json` → `mobile/android/app/google-services.json`
   exactly (that exact path is what `app/build.gradle.kts` checks for to
-  decide whether to apply the Google Services Gradle plugin at all).
-  Already gitignored (`.gitignore`'s
-  `mobile/android/app/google-services.json` entry) — don't commit it.
+  decide whether to apply the Google Services Gradle plugin at all). This
+  one IS tracked in git (unlike everything else Firebase-related) —
+  Google's own docs treat it as safe for version control, it doesn't
+  contain a secret the way the service account key below does.
 - The service account key JSON → don't put it in the repo at all; its
   *contents* become the `FIREBASE_SERVICE_ACCOUNT_JSON` environment
   variable (next section). If you want a local copy for local dev

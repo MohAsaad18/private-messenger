@@ -13,10 +13,13 @@ infra/.env
 .env
 backend/.env
 
-# Push notifications (Feature A) — Firebase config, never committed.
-# google-services.json comes from the Firebase console (see README's
-# Feature A setup section); the service account JSON is only ever read
-# from the FIREBASE_SERVICE_ACCOUNT_JSON env var, but a local copy for
-# testing shouldn't be committed either if you keep one around.
-mobile/android/app/google-services.json*
+# Push notifications (Feature A). google-services.json is deliberately
+# NOT ignored — it's tracked (see README's Feature A section): Google's
+# own docs treat it as safe for version control, unlike the two things
+# below, which are real credentials and stay out of git no matter what:
+# - the service account key (the Admin SDK secret — only ever read from
+#   the FIREBASE_SERVICE_ACCOUNT_JSON env var; a local copy for testing
+#   shouldn't be committed either if you keep one around)
+# - FIREBASE_SERVICE_ACCOUNT_JSON itself, via infra/.env (already covered
+#   by the .env ignore rules above)
 backend/firebase-service-account*.json
