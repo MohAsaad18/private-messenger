@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -61,8 +63,38 @@ class PrivateMessengerApp extends StatelessWidget {
 /// A call takes over the whole screen regardless of what the user was
 /// doing — same simplification the rest of this UI uses (swap the entire
 /// `home` subtree rather than manage a persistent Navigator stack).
-class _AppRoot extends StatelessWidget {
+///
+/// Also the app's single lifecycle observer: on resume it asks AppState to
+/// redial any relay/signaling socket Android killed while backgrounded.
+/// There's no push service, so this is the only chance a dropped
+/// connection gets noticed and repaired short of the user force-closing
+/// and reopening the app.
+class _AppRoot extends StatefulWidget {
   const _AppRoot();
+
+  @override
+  State<_AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(context.read<AppState>().ensureConnected());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

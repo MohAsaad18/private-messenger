@@ -252,4 +252,54 @@ void main() {
     final (_, ctD) = await bob.inbox.next();
     expect(await bob.signal.decrypt(alice2.userId, ctD), replyMsg);
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'relay socket reconnect after a drop flushes anything queued in between',
+      () async {
+    // Regression test for the real-device delivery bug: Android can kill a
+    // backgrounded app's socket with nothing telling RelayClient it
+    // happened (no push service). RelayClient.dispose() stands in for that
+    // — same "isMessageRelayConnected flips to false" outcome the
+    // onDone/onError handlers produce for a connection the OS drops out
+    // from under it — and this checks reconnecting (what
+    // AppState.ensureConnected does on app resume) actually flushes
+    // whatever arrived while the socket was down, not just that a fresh
+    // connection can be made.
+    final run = DateTime.now().millisecondsSinceEpoch;
+    final alice = TestClient('alice-reconnect-$run');
+    final bob = TestClient('bob-reconnect-$run');
+    addTearDown(alice.dispose);
+    addTearDown(bob.dispose);
+
+    await alice.start();
+    await bob.start();
+    expect(bob.relay.isMessageRelayConnected, isTrue);
+
+    // Warm up a session both ways first (X3DH needs an initial exchange).
+    final env0 = await alice.signal.encrypt(bob.userId, 'warm up session');
+    alice.relay.sendMessage(bob.userId, env0);
+    final (_, ct0) = await bob.inbox.next();
+    expect(await bob.signal.decrypt(alice.userId, ct0), 'warm up session');
+
+    // Bob's app gets backgrounded and the OS kills the socket.
+    bob.relay.dispose();
+    expect(bob.relay.isMessageRelayConnected, isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    // A message arrives while Bob is unreachable — must be queued, not lost.
+    const msg = 'arrived while bob was backgrounded';
+    final env1 = await alice.signal.encrypt(bob.userId, msg);
+    alice.relay.sendMessage(bob.userId, env1);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    // Bob returns to the foreground: the same redial
+    // AppState.ensureConnected performs.
+    bob.relay.connectMessageRelay(bob.userId, wsBase,
+        onMessage: (from, ciphertext) => bob._inbox.add((from, ciphertext)));
+    expect(bob.relay.isMessageRelayConnected, isTrue);
+
+    final (from, ct) = await bob.inbox.next();
+    expect(from, alice.userId);
+    expect(await bob.signal.decrypt(alice.userId, ct), msg);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

@@ -12,6 +12,7 @@ PORT (read by the start command, see Procfile/railway.toml, not this
 file). See README's "Production deployment" section for the full guide.
 """
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -28,6 +29,22 @@ from . import redis_client
 from .db import async_session, get_session, init_db
 from .models import OfflineMessage, OneTimePrekey, User
 from .redis_client import RedisRateLimiter
+
+# TODO(diagnostic, remove once the real-device delivery bug is confirmed
+# fixed): traces every step of the relay/signaling path — connect, offline
+# queue flush, forward vs. queue decision, disconnect. Never logs message
+# content (ciphertext is opaque to us anyway, see module docstring) or
+# ciphertext length beyond what's needed to confirm a frame moved. Uses its
+# own handler instead of relying on uvicorn's logging config, so these
+# lines show up in `railway logs` regardless of how the root logger is
+# set up.
+logger = logging.getLogger("app.relay")
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logger.addHandler(_handler)
+    logger.propagate = False
 
 
 def _load_from_infra_env(*keys: str) -> None:
@@ -205,7 +222,17 @@ async def get_turn_credentials(request: Request):
     its own short-lived credential Metered mints) does. Returns 503 (not
     an error) when unconfigured so callers fall back to STUN-only rather
     than failing the whole call — same contract the old coturn-backed
-    endpoint had."""
+    endpoint had.
+
+    TODO: this 503s on Railway right now — confirmed (2026-07-25) to be
+    exactly the "unconfigured" branch above, not a bug: METERED_API_KEY /
+    METERED_DOMAIN were never set as Railway env vars (Metered.ca was only
+    ever wired up for local dev via infra/.env, see _load_from_infra_env
+    at the top of this file, which is a no-op in production by design).
+    Out of scope for this pass — sign up for Metered.ca and set
+    METERED_API_KEY/METERED_DOMAIN in Railway's variables to fix; calls
+    still work STUN-only in the meantime, just without a TURN fallback
+    for callers behind restrictive NATs."""
     if not await turn_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
     if not METERED_API_KEY or not METERED_DOMAIN:
@@ -229,6 +256,7 @@ async def message_relay(websocket: WebSocket, user_id: str):
     it only ever sees Signal Protocol ciphertext."""
     await websocket.accept()
     connected_devices[user_id] = websocket
+    logger.info("relay connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
     try:
         await redis_client.set_online(user_id)
     except Exception:
@@ -242,29 +270,41 @@ async def message_relay(websocket: WebSocket, user_id: str):
             .order_by(OfflineMessage.id)
         )
         queued = result.scalars().all()
+        logger.info("relay flush: %s has %d queued message(s)", user_id, len(queued))
         for row in queued:
             await websocket.send_json(json.loads(row.payload))
+            logger.info("relay flush: delivered queued message id=%s to=%s", row.id, user_id)
         if queued:
             ids = [row.id for row in queued]
             await session.execute(delete(OfflineMessage).where(OfflineMessage.id.in_(ids)))
             await session.commit()
+            logger.info("relay flush: cleared %d queued message(s) for %s", len(ids), user_id)
 
     try:
         while True:
             data = await websocket.receive_json()
             recipient_id = data["to"]
             encrypted_blob = data["ciphertext"]  # opaque to us
+            logger.info(
+                "relay recv: frame from=%s to=%s (%d b64 chars)",
+                user_id, recipient_id, len(encrypted_blob),
+            )
 
             payload = {"from": user_id, "ciphertext": encrypted_blob}
             recipient_ws = connected_devices.get(recipient_id)
+            logger.info(
+                "relay lookup: recipient=%s connected=%s", recipient_id, recipient_ws is not None
+            )
             if recipient_ws:
                 await recipient_ws.send_json(payload)
+                logger.info("relay forward: delivered from=%s to=%s (live socket)", user_id, recipient_id)
             else:
                 async with async_session() as session:
                     session.add(
                         OfflineMessage(recipient_id=recipient_id, payload=json.dumps(payload))
                     )
                     await session.commit()
+                logger.info("relay forward: queued from=%s to=%s (recipient offline)", user_id, recipient_id)
     except WebSocketDisconnect:
         # Only evict if THIS socket is still the one on file: if the same
         # user_id reconnected (e.g. app restart) before this stale
@@ -275,8 +315,13 @@ async def message_relay(websocket: WebSocket, user_id: str):
         # survives a restart" test under Postgres's added connect-time
         # latency, which was enough to make this pre-existing race
         # actually lose).
-        if connected_devices.get(user_id) is websocket:
+        evicted = connected_devices.get(user_id) is websocket
+        if evicted:
             connected_devices.pop(user_id, None)
+        logger.info(
+            "relay disconnect: %s closed (evicted=%s, tracked=%d)",
+            user_id, evicted, len(connected_devices),
+        )
         try:
             await redis_client.set_offline(user_id)
         except Exception:
@@ -290,14 +335,36 @@ async def call_signaling(websocket: WebSocket, user_id: str):
     peer-to-peer or through Metered.ca's TURN relay."""
     await websocket.accept()
     connected_devices[f"call:{user_id}"] = websocket
+    logger.info("signaling connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
     try:
         while True:
             data = await websocket.receive_json()
             # data: {"to": ..., "type": "offer"|"answer"|"ice", "payload": {...}}
             recipient_ws = connected_devices.get(f"call:{data['to']}")
+            logger.info(
+                "signaling recv: type=%s from=%s to=%s connected=%s",
+                data.get("type"), user_id, data.get("to"), recipient_ws is not None,
+            )
             if recipient_ws:
                 await recipient_ws.send_json({"from": user_id, **data})
+                logger.info(
+                    "signaling forward: delivered type=%s from=%s to=%s",
+                    data.get("type"), user_id, data.get("to"),
+                )
+            else:
+                # No offline queue for call signaling — a signal to an
+                # offline device is meaningless (there's no call to join
+                # later), so it's dropped, not stored.
+                logger.info(
+                    "signaling forward: dropped type=%s from=%s to=%s (recipient offline)",
+                    data.get("type"), user_id, data.get("to"),
+                )
     except WebSocketDisconnect:
         # Same stale-disconnect guard as message_relay above.
-        if connected_devices.get(f"call:{user_id}") is websocket:
+        evicted = connected_devices.get(f"call:{user_id}") is websocket
+        if evicted:
             connected_devices.pop(f"call:{user_id}", None)
+        logger.info(
+            "signaling disconnect: %s closed (evicted=%s, tracked=%d)",
+            user_id, evicted, len(connected_devices),
+        )

@@ -185,6 +185,41 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Call whenever the app returns to the foreground. There is no push
+  /// notification service, so a socket Android killed while the app was
+  /// backgrounded (Doze / background network restrictions) stays dead
+  /// until something notices and redials it — this is that something.
+  ///
+  /// Deliberately lighter than [connect]: identity/session/prekeys are
+  /// already established and don't need touching again, so this only
+  /// recreates whichever socket [RelayClient] reports as closed. Redialing
+  /// the message socket is also what makes offline delivery actually
+  /// reliable end to end — the server flushes each user's queued messages
+  /// as soon as /ws/relay/{id} accepts a connection (see main.py), so
+  /// reconnecting here is what triggers that flush.
+  Future<void> ensureConnected() async {
+    final relay = _relay;
+    final uid = userId;
+    if (relay == null || uid == null || !connected) return;
+
+    final needsMessageReconnect = !relay.isMessageRelayConnected;
+    final needsSignalingReconnect = !relay.isSignalingConnected;
+    if (!needsMessageReconnect && !needsSignalingReconnect) return;
+
+    final wsBase = serverUrl.replaceFirst('http', 'ws');
+    if (needsMessageReconnect) {
+      relay.connectMessageRelay(uid, wsBase, onMessage: _onIncoming);
+    }
+    if (needsSignalingReconnect) {
+      relay.connectSignaling(uid, wsBase, onSignal: _callManager.handleSignal);
+    }
+    // CallManager only holds a reference to the RelayClient, not the
+    // individual sockets, so it's already pointed at the right object —
+    // but rebind unconditionally in case that ever changes.
+    _callManager.bind(relay, serverUrl);
+    notifyListeners();
+  }
+
   /// Peer whose ChatScreen is currently open (null when none). Incoming
   /// messages from this peer are acknowledged as read immediately.
   String? _activeChatPeer;
