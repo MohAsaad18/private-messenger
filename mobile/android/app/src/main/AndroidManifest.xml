@@ -9,10 +9,24 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Push notifications (Feature A): required at runtime on Android 13+
+         (API 33+) to show any notification at all — firebase_messaging's
+         requestPermission() call (see push_notification_service.dart)
+         triggers the actual OS prompt for this; the manifest entry alone
+         only makes the prompt possible, not automatic. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Default channel for notification-type FCM messages shown natively
+             while backgrounded/terminated — must match the channel id
+             PushNotificationService creates for foreground-shown local
+             notifications, or background/terminated pushes would land in an
+             auto-created "Miscellaneous" channel with no user-visible name. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="messages" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

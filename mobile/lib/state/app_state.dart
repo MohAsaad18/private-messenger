@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -10,6 +12,7 @@ import '../crypto/key_backup.dart';
 import '../crypto/signal_service.dart';
 import '../messaging/wire_payload.dart';
 import '../network/relay_client.dart';
+import '../notifications/push_notification_service.dart';
 import '../storage/local_database.dart';
 import '../storage/secure_store.dart';
 import '../validation.dart';
@@ -19,10 +22,17 @@ import 'call_manager.dart';
 /// RelayClient. UI layers only ever see plaintext through here; everything
 /// that leaves this object toward the network is already encrypted.
 class AppState extends ChangeNotifier {
-  AppState(this._secureStore, this._callManager);
+  /// [pushService] is optional so tests (which never call Firebase.
+  /// initializeApp — see main.dart) can construct AppState with just the
+  /// first two args, same as before Feature A existed. Every call this
+  /// class makes into it is wrapped so a Firebase-less test host (or a
+  /// real device without google-services.json yet) never breaks connect().
+  AppState(this._secureStore, this._callManager, [PushNotificationService? pushService])
+      : _push = pushService ?? PushNotificationService();
 
   final SecureStore _secureStore;
   final CallManager _callManager;
+  final PushNotificationService _push;
 
   // 'generated_id' (not the legacy 'app.user_id'): ids are minted by the
   // app, unguessable, and never chosen or edited by the user.
@@ -44,6 +54,14 @@ class AppState extends ChangeNotifier {
   /// to reconnect on its own (see relay_client.dart) — drives a small
   /// "Reconnecting…" indicator in the UI.
   bool get isReconnecting => _relay?.isReconnecting ?? false;
+
+  /// Set by [handleNotificationTap], consumed once by _AppRoot (main.dart)
+  /// to push a ChatScreen for this peer, then cleared. Only ever set once
+  /// [connected] is true (handleNotificationTap auto-connects first if
+  /// needed), so main.dart doesn't need its own connected check.
+  String? pendingChatPeer;
+
+  void clearPendingChatPeer() => pendingChatPeer = null;
 
   /// Loads (or mints on first launch) this device's random user id.
   /// Falls back to an ephemeral in-memory id if secure storage is
@@ -186,12 +204,58 @@ class AppState extends ChangeNotifier {
       this.displayName = displayName.trim();
       await _secureStore.writeKey(_kDisplayName, this.displayName);
       await _secureStore.writeKey(_kServer, server);
+
+      // Push notifications (Feature A): request permission only now that
+      // there's a reason to (never before Connect — see main.dart/README).
+      // Every step here is best-effort: no Firebase configured yet, no
+      // permission granted, or a network hiccup all just mean no push
+      // notifications, never a failed connect().
+      _push.onToken = (token) => unawaited(_registerFcmToken(user, server, token));
+      unawaited(_push.requestPermissionAndGetToken().then((token) {
+        if (token != null) unawaited(_registerFcmToken(user, server, token));
+      }));
     } catch (e) {
       lastError = e.toString();
       rethrow;
     } finally {
       notifyListeners();
     }
+  }
+
+  /// POSTs a fresh or refreshed FCM token to the backend. Best-effort and
+  /// silent on failure — a token the backend never learns about just means
+  /// this device won't get push notifications until the next successful
+  /// registration (e.g. the next token refresh), never a broken app.
+  Future<void> _registerFcmToken(String userId, String server, String token) async {
+    try {
+      await http.post(
+        Uri.parse('$server/register_fcm_token'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'user_id': userId, 'fcm_token': token}),
+      );
+    } catch (_) {
+      // Best-effort — see docstring.
+    }
+  }
+
+  /// Called when a push notification is tapped (foreground, background,
+  /// or a terminated cold-start — see PushNotificationService). If this
+  /// device was connected in a previous session but the app was fully
+  /// killed since, [connected] is false here even though an identity and
+  /// saved server already exist — reconnect using them before opening the
+  /// chat, rather than leaving the tap to silently do nothing.
+  Future<void> handleNotificationTap(String peer) async {
+    if (!connected) {
+      final (name, server) = await savedSettings();
+      if (server == null) return; // never connected on this device
+      try {
+        await connect(server, displayName: name ?? '');
+      } catch (_) {
+        return; // couldn't auto-connect — give up quietly
+      }
+    }
+    pendingChatPeer = peer;
+    notifyListeners();
   }
 
   /// Call whenever the app returns to the foreground. There is no push

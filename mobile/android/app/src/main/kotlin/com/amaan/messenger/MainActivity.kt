@@ -1,4 +1,4 @@
-package com.example.private_messenger
+package com.amaan.messenger
 
 import io.flutter.embedding.android.FlutterActivity
 

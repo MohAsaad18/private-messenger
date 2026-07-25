@@ -17,3 +17,7 @@ asyncpg==0.31.0
 # old in-memory RateLimiter. REDIS_URL is required — local dev uses the
 # Redis container in infra/docker-compose.yml.
 redis==5.2.1
+# Push notifications (Feature A) — fcm.py. Fully optional at runtime: no
+# FIREBASE_SERVICE_ACCOUNT_JSON just means no push notifications, see
+# that module's docstring.
+firebase-admin==6.5.0

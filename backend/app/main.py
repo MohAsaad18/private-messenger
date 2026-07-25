@@ -8,8 +8,9 @@ live-verified audit of that claim.
 
 Deployment (Railway or otherwise): all config comes from environment
 variables — DATABASE_URL, REDIS_URL, METERED_API_KEY, METERED_DOMAIN,
-PORT (read by the start command, see Procfile/railway.toml, not this
-file). See README's "Production deployment" section for the full guide.
+FIREBASE_SERVICE_ACCOUNT_JSON, PORT (read by the start command, see
+Procfile/railway.toml, not this file). See README's "Production
+deployment" and "Feature A" sections for the full guides.
 """
 import json
 import logging
@@ -21,13 +22,13 @@ from typing import Dict
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import redis_client
+from . import fcm, redis_client
 from .db import async_session, get_session, init_db
-from .models import OfflineMessage, OneTimePrekey, User
+from .models import FcmToken, OfflineMessage, OneTimePrekey, User
 from .redis_client import RedisRateLimiter
 
 # TODO(diagnostic, remove once the real-device delivery bug is confirmed
@@ -70,7 +71,7 @@ def _load_from_infra_env(*keys: str) -> None:
             os.environ[key] = value.strip()
 
 
-_load_from_infra_env("METERED_API_KEY", "METERED_DOMAIN")
+_load_from_infra_env("METERED_API_KEY", "METERED_DOMAIN", "FIREBASE_SERVICE_ACCOUNT_JSON")
 
 
 @asynccontextmanager
@@ -94,6 +95,7 @@ METERED_DOMAIN = os.environ.get("METERED_DOMAIN", "")  # e.g. "your-app-name.met
 register_limiter = RedisRateLimiter("register", max_requests=30)
 bundle_limiter = RedisRateLimiter("bundle", max_requests=30)
 turn_limiter = RedisRateLimiter("turn", max_requests=30)
+fcm_limiter = RedisRateLimiter("fcm", max_requests=30)
 
 
 def _client_ip(request: Request) -> str:
@@ -125,6 +127,11 @@ class PrekeyBundle(BaseModel):
     signed_prekey: str
     signed_prekey_signature: str
     one_time_prekeys: list[OneTimePrekeyIn]
+
+
+class FcmTokenIn(BaseModel):
+    user_id: str
+    fcm_token: str
 
 
 @app.get("/health")
@@ -253,6 +260,26 @@ async def get_turn_credentials(request: Request):
         raise HTTPException(503, f"TURN provider unreachable: {e}") from e
 
 
+@app.post("/register_fcm_token")
+async def register_fcm_token(
+    body: FcmTokenIn, request: Request, session: AsyncSession = Depends(get_session)
+):
+    """A device registers (or refreshes) its Firebase Cloud Messaging
+    token so a push can reach it while offline — see fcm.py's
+    send_notification and message_relay's offline-queue branch below.
+    Same upsert shape as /register_keys: re-registering overwrites the
+    stored token, since each user has exactly one (single-device app)."""
+    if not await fcm_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    fields = dict(fcm_token=body.fcm_token, updated_at=func.now())
+    stmt = pg_insert(FcmToken).values(user_id=body.user_id, **fields)
+    stmt = stmt.on_conflict_do_update(index_elements=[FcmToken.user_id], set_=fields)
+    await session.execute(stmt)
+    await session.commit()
+    return {"status": "registered"}
+
+
 @app.websocket("/ws/relay/{user_id}")
 async def message_relay(websocket: WebSocket, user_id: str):
     """Relays opaque encrypted message blobs between devices.
@@ -309,7 +336,14 @@ async def message_relay(websocket: WebSocket, user_id: str):
                         OfflineMessage(recipient_id=recipient_id, payload=json.dumps(payload))
                     )
                     await session.commit()
+                    fcm_token_row = await session.get(FcmToken, recipient_id)
                 logger.info("relay forward: queued from=%s to=%s (recipient offline)", user_id, recipient_id)
+                # Push notification (Feature A) — best-effort, see fcm.py.
+                # The message is already safely queued above regardless of
+                # whether this succeeds, has a token to send to, or even
+                # runs at all.
+                if fcm_token_row is not None:
+                    await fcm.send_notification(fcm_token_row.fcm_token, user_id)
     except WebSocketDisconnect:
         # Only evict if THIS socket is still the one on file: if the same
         # user_id reconnected (e.g. app restart) before this stale

@@ -10,5 +10,13 @@ __pycache__/
 venv/
 .venv/
 infra/.env
-.env 
-backend/.env 
+.env
+backend/.env
+
+# Push notifications (Feature A) — Firebase config, never committed.
+# google-services.json comes from the Firebase console (see README's
+# Feature A setup section); the service account JSON is only ever read
+# from the FIREBASE_SERVICE_ACCOUNT_JSON env var, but a local copy for
+# testing shouldn't be committed either if you keep one around.
+mobile/android/app/google-services.json*
+backend/firebase-service-account*.json

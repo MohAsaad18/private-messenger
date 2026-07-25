@@ -48,6 +48,23 @@ class OneTimePrekey(Base):
     key_data: Mapped[str] = mapped_column(Text)
 
 
+class FcmToken(Base):
+    """A device's current Firebase Cloud Messaging token — one per user
+    (single-device app, v1, same assumption SignalService.deviceId makes
+    on the mobile side). Re-registering (POST /register_fcm_token, or a
+    token refresh) overwrites the token; see main.py's register_fcm_token.
+    `updated_at` is set explicitly in that endpoint's upsert (server_default
+    only covers the initial INSERT, not the ON CONFLICT UPDATE branch)."""
+
+    __tablename__ = "fcm_tokens"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    fcm_token: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class OfflineMessage(Base):
     """A relayed message queued because the recipient wasn't connected.
     `payload` is the JSON-encoded {"from": sender_id, "ciphertext": ...}

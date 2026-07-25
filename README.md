@@ -624,6 +624,94 @@ autonomously) or the live verification in step 4 (nothing to verify
 against until steps 1-3 are done) — but once you've got a Railway URL
 and Metered credentials, send them over and I can pick up from step 3.
 
+## Feature A — push notifications (Firebase Cloud Messaging)
+
+All the code is in place and works with zero Firebase configuration: the
+app builds and runs completely normally without `google-services.json`
+present, it just has no push notifications until you do the steps below
+(every Firebase touchpoint, on both mobile and backend, is wrapped so a
+missing/broken config degrades to "no push," never a crash — see
+`mobile/lib/notifications/push_notification_service.dart` and
+`backend/app/fcm.py`'s docstrings).
+
+**Privacy**: every notification this app ever sends is generic —
+`{"title": "New message", "body": "from someone"}` — never the real
+message content, and never even the sender's real local nickname, since
+the backend never has that (contact nicknames are local-only by design,
+same as message history). The only sender-identifying data in the FCM
+payload is the sender's raw user id, carried in a `data` field that's
+never rendered as visible text, used purely so tapping a notification
+opens the right chat.
+
+**1. Create the Firebase project and Android app**
+
+1. Go to [console.firebase.google.com](https://console.firebase.google.com)
+   and create a project (any name — e.g. "Amaan").
+2. Add an Android app to it. **Package name must be exactly
+   `com.example.private_messenger`** — that's the `applicationId` in
+   `mobile/android/app/build.gradle.kts` (still the Flutter template's
+   placeholder, never customized; if you want a real package id, that's
+   a separate change — just make sure whatever you register here matches
+   whatever's actually in that file). App nickname and debug signing
+   certificate SHA-1 are both optional — neither is needed for push
+   notifications, only for things like Dynamic Links or Google Sign-In.
+3. Download the `google-services.json` it offers you.
+4. Project Settings → Cloud Messaging tab — confirm "Firebase Cloud
+   Messaging API (V1)" shows Enabled (it's on by default for new
+   projects, but worth a glance).
+5. Project Settings → Service Accounts tab → **Generate new private
+   key**. This downloads a second, different JSON file — this one is for
+   the backend, not the app.
+
+**2. Where the files go**
+
+- `google-services.json` → `mobile/android/app/google-services.json`
+  exactly (that exact path is what `app/build.gradle.kts` checks for to
+  decide whether to apply the Google Services Gradle plugin at all).
+  Already gitignored (`.gitignore`'s
+  `mobile/android/app/google-services.json` entry) — don't commit it.
+- The service account key JSON → don't put it in the repo at all; its
+  *contents* become the `FIREBASE_SERVICE_ACCOUNT_JSON` environment
+  variable (next section). If you want a local copy for local dev
+  testing, `backend/firebase-service-account.json` is pre-gitignored for
+  that (`backend/firebase-service-account*.json`) — then add
+  `FIREBASE_SERVICE_ACCOUNT_JSON=<paste the whole file's content as one
+  line>` to `infra/.env`, same convenience pattern this project already
+  uses for `METERED_API_KEY`/`METERED_DOMAIN` (see `_load_from_infra_env`
+  in `backend/app/main.py`).
+
+**3. Railway environment variable**
+
+On the backend service → Variables, add:
+
+```
+FIREBASE_SERVICE_ACCOUNT_JSON = <the entire service-account JSON file's content>
+```
+
+Paste the raw file content as-is (it's valid JSON, starts with `{"type":
+"service_account", ...}` and includes a multi-line `private_key` field
+with embedded `\n`s) — Railway's variable editor handles multi-line
+values fine, and `fcm.py` parses it directly with `json.loads`. No
+escaping or reformatting needed.
+
+**4. Everything else**
+
+1. After adding `google-services.json` locally, **rebuild the release
+   APK** (`flutter build apk --release`) — this current build predates
+   the file, so it has push notifications fully wired in code but
+   inactive at runtime (Firebase.initializeApp() has nothing to
+   initialize from yet). A rebuild after adding the file is what actually
+   turns it on.
+2. Set the Railway variable above and let it redeploy.
+3. Test end to end: install the new APK on two devices, connect both,
+   grant the notification permission prompt (it appears right after
+   Connect, not before — confirm it doesn't show up on the setup
+   screen). Background or fully close one device, send it a message from
+   the other, confirm a notification appears and tapping it opens the
+   right chat. Android 13+ requires that permission grant for any
+   notification to show at all — if it's denied, there's currently no
+   in-app re-prompt, only the system Settings screen.
+
 ## Tracked issues
 
 - KGP warning (investigated 2026-07-23, not fixable yet): `flutter_webrtc`

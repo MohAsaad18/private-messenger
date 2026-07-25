@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'calling/webrtc_service.dart';
 import 'l10n/generated/app_localizations.dart';
+import 'notifications/push_notification_service.dart';
 import 'state/app_state.dart';
 import 'state/call_manager.dart';
 import 'storage/secure_store.dart';
@@ -13,20 +16,39 @@ import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'theme/locale_controller.dart';
 import 'theme/theme_mode_controller.dart';
+import 'ui/chat_screen.dart';
 import 'ui/contacts_screen.dart';
 import 'ui/in_call_screen.dart';
 import 'ui/incoming_call_screen.dart';
 import 'ui/setup_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
   final secureStore = SecureStore();
   final callManager = CallManager(WebRTCService());
+  final pushService = PushNotificationService();
+  final appState = AppState(secureStore, callManager, pushService);
+  pushService.onNotificationTap = appState.handleNotificationTap;
+
+  try {
+    // Feature A (push notifications): no google-services.json yet means
+    // this throws — the app must still launch and work fully without
+    // push notifications until Firebase console setup is done (see
+    // README's Feature A section), never fail to start over it.
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    await pushService.initialize();
+  } catch (_) {
+    // Same reasoning as above.
+  }
+
   final themeModeController = ThemeModeController(secureStore)..load();
   final localeController = LocaleController(secureStore)..load();
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AppState(secureStore, callManager)),
+        ChangeNotifierProvider.value(value: appState),
         ChangeNotifierProvider.value(value: callManager),
         ChangeNotifierProvider.value(value: themeModeController),
         ChangeNotifierProvider.value(value: localeController),
@@ -104,6 +126,22 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
     if (callStatus != CallStatus.idle) return const InCallScreen();
 
     final appState = context.watch<AppState>();
+
+    // A tapped push notification (see AppState.handleNotificationTap) —
+    // only ever set once appState.connected is true (that method
+    // auto-connects first using saved settings if needed), so it's safe
+    // to act on immediately here without its own connected check. Opened
+    // via a post-frame callback since this runs during build, and
+    // Navigator.push can't happen mid-build.
+    final pendingPeer = appState.pendingChatPeer;
+    if (pendingPeer != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        appState.clearPendingChatPeer();
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => ChatScreen(peer: pendingPeer)));
+      });
+    }
+
     final screen = appState.connected ? const ContactsScreen() : const SetupScreen();
     // isReconnecting only ever goes true once connect() has succeeded at
     // least once (see RelayClient), so this never shows over SetupScreen.
