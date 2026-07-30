@@ -74,6 +74,26 @@ def _load_from_infra_env(*keys: str) -> None:
 
 _load_from_infra_env("METERED_API_KEY", "METERED_DOMAIN", "FIREBASE_SERVICE_ACCOUNT_JSON")
 
+# TODO(diagnostic, remove once "FIREBASE_SERVICE_ACCOUNT_JSON shows as
+# unset/invalid" is confirmed fixed): inspects the raw env var directly,
+# independent of fcm.py's own init path — this never touches
+# firebase_admin itself (just os.getenv + json.loads), so it can't
+# conflict with or duplicate fcm._get_app()'s actual initialize_app()
+# call. Runs once at process startup (every Railway deploy/restart), not
+# gated behind a message ever being sent, so this is visible immediately
+# in `railway logs` without needing to trigger an offline delivery first.
+_firebase_json_str = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON")
+if _firebase_json_str:
+    print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON length: {len(_firebase_json_str)}")
+    print(f"DEBUG: First 100 chars: {_firebase_json_str[:100]!r}")
+    try:
+        _parsed_firebase_json = json.loads(_firebase_json_str)
+        print(f"DEBUG: JSON parses successfully, has keys: {list(_parsed_firebase_json.keys())}")
+    except json.JSONDecodeError as e:
+        print(f"DEBUG: JSON parse failed: {e}")
+else:
+    print("DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON is NOT SET")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
