@@ -245,7 +245,13 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          Text(
+            loc.contactDetailLocalOnlyNotice,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: c.textMuted),
+          ),
+          const SizedBox(height: 16),
           TextField(
             controller: _nameController,
             decoration: InputDecoration(labelText: loc.contactDetailYourNicknameLabel),

@@ -138,6 +138,7 @@
   "contactDetailBlockConfirmTitle": "حظر جهة الاتصال هذه؟",
   "contactDetailBlockConfirmContent": "لن تتلقى رسائلهم أو مكالماتهم، ولن يتم إعلامهم بأنهم محظورون. يمكنك إلغاء حظرهم في أي وقت.",
   "contactDetailSaveButton": "حفظ",
+  "contactDetailLocalOnlyNotice": "الصورة والملاحظة أدناه هي تعليقات خاصة تضبطها بنفسك — لا تأتي من جهة الاتصال هذه ولا تُرسل إلى أي مكان. تبقى فارغة حتى تملأها.",
 
   "blockedContactsTitle": "جهات الاتصال المحظورة",
   "blockedContactsEmpty": "لا توجد جهات اتصال محظورة",
