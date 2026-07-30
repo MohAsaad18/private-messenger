@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +10,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../validation.dart';
 import 'chat_screen.dart';
+import 'profile_screen.dart';
 import 'settings_screen.dart';
 
 /// Contact list + add-contact field. Contacts also appear automatically
@@ -109,6 +112,13 @@ class _ContactsScreenState extends State<ContactsScreen> {
         title: Text(loc.contactsTitle),
         actions: [
           IconButton(
+            tooltip: loc.profileTitle,
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProfileScreen()),
+            ),
+          ),
+          IconButton(
             tooltip: loc.contactsSettingsTooltip,
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => Navigator.of(context).push(
@@ -184,14 +194,21 @@ class _ContactsScreenState extends State<ContactsScreen> {
                           decoration: BoxDecoration(
                             color: c.surfaceAlt,
                             borderRadius: BorderRadius.circular(14),
+                            image: state.contactPhotoPath(peer) == null
+                                ? null
+                                : DecorationImage(
+                                    image: FileImage(File(state.contactPhotoPath(peer)!)),
+                                    fit: BoxFit.cover),
                           ),
-                          child: Text(
-                            _initials(name ?? loc.contactsUnknownContact),
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                  color: c.primary,
-                                  fontWeight: FontWeight.w700,
+                          child: state.contactPhotoPath(peer) != null
+                              ? null
+                              : Text(
+                                  _initials(name ?? loc.contactsUnknownContact),
+                                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                        color: c.primary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
-                          ),
                         ),
                         title: Row(
                           mainAxisSize: MainAxisSize.min,

@@ -12,17 +12,23 @@ FIREBASE_SERVICE_ACCOUNT_JSON, PORT (read by the start command, see
 Procfile/railway.toml, not this file). See README's "Production
 deployment" and "Feature A" sections for the full guides.
 """
+import asyncio
 import base64
 import json
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends, FastAPI, File, Form, HTTPException, Request, UploadFile,
+    WebSocket, WebSocketDisconnect,
+)
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -30,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import fcm, redis_client
 from .db import async_session, get_session, init_db
-from .models import FcmToken, OfflineMessage, OneTimePrekey, User
+from .models import FcmToken, Media, OfflineMessage, OneTimePrekey, User
 from .redis_client import RedisRateLimiter
 
 # TODO(diagnostic, remove once the real-device delivery bug is confirmed
@@ -112,10 +118,44 @@ else:
     print("DEBUG: neither FIREBASE_SERVICE_ACCOUNT_JSON_B64 nor FIREBASE_SERVICE_ACCOUNT_JSON is set")
 
 
+async def _sweep_expired_media() -> None:
+    """Deletes Media rows (and their backing files) past `expires_at`,
+    forever, every MEDIA_SWEEP_INTERVAL. A crashed sweep iteration just
+    means expired media sticks around a bit longer until the next one —
+    never fatal, matches this backend's existing best-effort-background-
+    task style (no new scheduler dependency, just a plain asyncio task
+    started alongside the app in `lifespan`)."""
+    while True:
+        try:
+            await asyncio.sleep(MEDIA_SWEEP_INTERVAL.total_seconds())
+            now = datetime.now(timezone.utc)
+            async with async_session() as session:
+                result = await session.execute(select(Media).where(Media.expires_at < now))
+                expired = result.scalars().all()
+                for row in expired:
+                    _media_file_path(row.id).unlink(missing_ok=True)
+                    await session.delete(row)
+                if expired:
+                    await session.commit()
+                    logger.info("media sweep: deleted %d expired attachment(s)", len(expired))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("media sweep: iteration failed (will retry next interval): %s", e)
+
+
+def _media_file_path(media_id: str) -> Path:
+    return MEDIA_DIR / media_id
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    yield
+    sweep_task = asyncio.create_task(_sweep_expired_media())
+    try:
+        yield
+    finally:
+        sweep_task.cancel()
 
 
 app = FastAPI(title="Private Messenger Relay", lifespan=lifespan)
@@ -138,11 +178,42 @@ fcm_limiter = RedisRateLimiter("fcm", max_requests=30)
 # everything else since it's reachable by anyone who knows a user_id, not
 # just its owner.
 test_notification_limiter = RedisRateLimiter("test_notification", max_requests=30)
+# Feature C: presence lookups — same rate-limit treatment as every other
+# endpoint here (reachable by anyone who knows a user_id, not just that
+# user's own contacts, since there's no auth model in this app at all —
+# unguessable ids + rate limiting is the whole access-control story, see
+# get_prekey_bundle's docstring for the same reasoning).
+presence_limiter = RedisRateLimiter("presence", max_requests=60)
+# Feature B: attachment upload/download. Lower max_requests than the
+# other limiters — these are much heavier requests (whole file bodies)
+# than a JSON POST, so a tighter cap matters more here.
+media_upload_limiter = RedisRateLimiter("media_upload", max_requests=20)
+media_download_limiter = RedisRateLimiter("media_download", max_requests=60)
+# Generic-file cap — not specified in the original spec (only images and
+# voice messages had explicit limits), picked as a sane default. Images
+# are compressed client-side to 2MB before upload; voice messages stay
+# well under this at 60s. Easy to change if a real need for larger files
+# shows up.
+MEDIA_MAX_BYTES = 25 * 1024 * 1024
 
 # Notification batching/throttling (see message_relay's offline-queue
 # branch): at most one push per recipient per window, summarizing however
 # many messages queued up during it.
 NOTIFICATION_BATCH_WINDOW = timedelta(minutes=5)
+
+# Feature B: encrypted attachment storage. Ciphertext bytes live as plain
+# files here — NOT a Postgres column, see models.Media's docstring.
+#
+# KNOWN LIMITATION: this is local container disk. Railway's containers are
+# ephemeral — a redeploy or restart loses everything under MEDIA_DIR, so
+# the 30-day TTL below is aspirational in production until/unless a
+# Railway Volume (persistent disk, a separate dashboard step, not done as
+# part of this change) is attached. Flagged, not silently glossed over —
+# see the Features B+C plan.
+MEDIA_DIR = Path(__file__).resolve().parents[1] / "media"
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+MEDIA_TTL = timedelta(days=30)
+MEDIA_SWEEP_INTERVAL = timedelta(hours=6)
 
 
 def _client_ip(request: Request) -> str:
@@ -383,6 +454,131 @@ async def test_notification(
             "railway logs for the exact fcm.py warning"
         ),
     }
+
+
+@app.get("/presence/{user_id}")
+async def get_presence(user_id: str, request: Request):
+    """Feature C: is [user_id] currently connected, and if not, when were
+    they last online. Backed by redis_client's presence:*/lastseen:* keys
+    (set in message_relay's connect/disconnect handlers below) — this
+    endpoint itself never touches connected_devices or Postgres, it's a
+    thin read over infra that already existed for a future presence
+    feature (see redis_client.set_online's docstring) and now has a UI
+    reading it: ContactDetailScreen polls this while open.
+
+    Best-effort like all Redis-backed infra here: if Redis is unreachable,
+    is_online()/get_last_seen() both degrade to "unknown" (online=False,
+    last_seen=null) rather than raising — see redis_client.py."""
+    if not await presence_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    online = await redis_client.is_online(user_id)
+    last_seen_ts = await redis_client.get_last_seen(user_id)
+    last_seen = (
+        datetime.fromtimestamp(last_seen_ts, tz=timezone.utc).isoformat()
+        if last_seen_ts is not None
+        else None
+    )
+    return {"online": online, "last_seen": last_seen}
+
+
+_ALLOWED_MEDIA_TYPES = {"image", "voice", "file"}
+
+
+@app.post("/media/upload")
+async def media_upload(
+    request: Request,
+    sender_id: str = Form(...),
+    recipient_id: str = Form(...),
+    media_type: str = Form(...),
+    file_name: str = Form(...),
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+):
+    """Feature B: stores an already-encrypted attachment. `file`'s bytes
+    are AES-256-GCM ciphertext produced on the sender's device — this
+    endpoint (like every other one in this backend) never sees plaintext,
+    the decryption key, or the nonce; those travel only inside the
+    Signal-encrypted WireKind.media payload sent over /ws/relay
+    afterward. sender_id/recipient_id/media_type/file_name are the only
+    visible metadata, needed to route and TTL the file.
+
+    The response's media_id is an unguessable capability token (like a
+    user id) — see models.Media's docstring for why that, not a
+    Postgres-side access check, is this backend's whole access-control
+    story."""
+    if not await media_upload_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+    if media_type not in _ALLOWED_MEDIA_TYPES:
+        raise HTTPException(400, f"media_type must be one of {sorted(_ALLOWED_MEDIA_TYPES)}")
+
+    media_id = secrets.token_hex(16)
+    dest = _media_file_path(media_id)
+    size = 0
+    try:
+        with open(dest, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MEDIA_MAX_BYTES:
+                    raise HTTPException(413, f"Attachment exceeds {MEDIA_MAX_BYTES} byte limit")
+                out.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+    except Exception as e:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(500, f"Failed to store attachment: {e}") from e
+
+    now = datetime.now(timezone.utc)
+    session.add(Media(
+        id=media_id,
+        sender_id=sender_id,
+        recipient_id=recipient_id,
+        media_type=media_type,
+        file_name=file_name,
+        created_at=now,
+        expires_at=now + MEDIA_TTL,
+    ))
+    await session.commit()
+    logger.info(
+        "media_upload: id=%s type=%s from=%s to=%s size=%d",
+        media_id, media_type, sender_id, recipient_id, size,
+    )
+    return {"media_id": media_id}
+
+
+@app.get("/media/{media_id}")
+async def media_download(
+    media_id: str, request: Request, session: AsyncSession = Depends(get_session)
+):
+    """Streams back an attachment's ciphertext bytes as-is — decryption
+    happens only on the recipient's device (see mobile/lib/media/
+    media_service.dart), using the key carried in the WireKind.media
+    payload, never anything this endpoint knows about.
+
+    Always served as application/octet-stream regardless of media_type:
+    the bytes are ciphertext, not a real image/audio file, so there's
+    nothing for a browser to render even if it trusted the real mime type
+    — and not echoing media_type into the Content-Type header avoids
+    adding any signal beyond what's already visible in the Media row."""
+    if not await media_download_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    row = await session.get(Media, media_id)
+    if row is None:
+        raise HTTPException(404, "No such attachment (missing, already downloaded-and-swept, or never existed)")
+
+    now = datetime.now(timezone.utc)
+    path = _media_file_path(media_id)
+    if row.expires_at < now or not path.exists():
+        # Lazy-delete on read, same idea as the periodic sweep — whichever
+        # notices expiry first cleans it up.
+        path.unlink(missing_ok=True)
+        await session.delete(row)
+        await session.commit()
+        raise HTTPException(404, "Attachment expired")
+
+    return FileResponse(path, media_type="application/octet-stream", filename=row.file_name)
 
 
 @app.websocket("/ws/relay/{user_id}")

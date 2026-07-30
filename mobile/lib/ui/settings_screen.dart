@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/locale_controller.dart';
 import '../theme/theme_mode_controller.dart';
+import 'blocked_contacts_screen.dart';
 import 'recovery_phrase_screen.dart';
 
 /// Manual light/dark override, persisted via [ThemeModeController]. The
@@ -145,6 +146,55 @@ class SettingsScreen extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const RecoveryPhraseScreen()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          Text(loc.settingsVoiceMessages, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(loc.settingsVoiceRetentionLabel),
+              trailing: DropdownButton<int>(
+                value: context.watch<AppState>().voiceRetentionDays,
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(value: 0, child: Text(loc.settingsVoiceRetentionNever)),
+                  DropdownMenuItem(value: 1, child: Text(loc.settingsVoiceRetentionOneDay)),
+                  DropdownMenuItem(value: 3, child: Text(loc.settingsVoiceRetentionDays(3))),
+                  DropdownMenuItem(value: 7, child: Text(loc.settingsVoiceRetentionDays(7))),
+                  DropdownMenuItem(value: 30, child: Text(loc.settingsVoiceRetentionDays(30))),
+                ],
+                onChanged: (days) {
+                  if (days != null) context.read<AppState>().setVoiceRetentionDays(days);
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          Container(
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.block, color: c.maroon),
+              title: Text(loc.settingsBlockedContactsTile),
+              subtitle: Text(loc.settingsBlockedContactsSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const BlockedContactsScreen()),
               ),
             ),
           ),

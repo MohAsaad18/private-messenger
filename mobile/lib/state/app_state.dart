@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../config.dart';
 import '../crypto/key_backup.dart';
 import '../crypto/signal_service.dart';
+import '../media/media_service.dart';
 import '../messaging/wire_payload.dart';
 import '../network/relay_client.dart';
 import '../notifications/push_notification_service.dart';
@@ -29,7 +30,13 @@ class AppState extends ChangeNotifier {
   /// class makes into it is wrapped so a Firebase-less test host (or a
   /// real device without google-services.json yet) never breaks connect().
   AppState(this._secureStore, this._callManager, [PushNotificationService? pushService])
-      : _push = pushService ?? PushNotificationService();
+      : _push = pushService ?? PushNotificationService() {
+    // Feature C: CallManager has no reason to otherwise know about
+    // LocalDatabase, so it takes this as a plain callback — see
+    // call_manager.dart's isBlocked field. Safe to read _db before
+    // connect() ever runs (just returns false, same as no blocks yet).
+    _callManager.isBlocked = (peer) => _db?.isBlocked(peer) ?? false;
+  }
 
   final SecureStore _secureStore;
   final CallManager _callManager;
@@ -40,10 +47,18 @@ class AppState extends ChangeNotifier {
   static const _kGeneratedId = 'app.generated_id';
   static const _kDisplayName = 'app.display_name';
   static const _kServer = 'app.server_url';
+  static const _kVoiceRetentionDays = 'app.voice_retention_days';
+
+  /// Feature B: how long a voice message's local audio survives before
+  /// the janitor (see _sweepExpiredVoiceMessages) deletes it. 0 means
+  /// "never auto-delete". Default matches the spec's "auto-delete after
+  /// 7 days (configurable)".
+  int voiceRetentionDays = 7;
 
   LocalDatabase? _db;
   SignalService? _signal;
   RelayClient? _relay;
+  MediaService? _media;
 
   String? userId;
   String displayName = '';
@@ -200,10 +215,19 @@ class AppState extends ChangeNotifier {
       _db = db;
       _signal = signal;
       _relay = relay;
+      _media = MediaService(server);
       serverUrl = server;
       this.displayName = displayName.trim();
       await _secureStore.writeKey(_kDisplayName, this.displayName);
       await _secureStore.writeKey(_kServer, server);
+
+      // Feature B: voice message auto-delete. Best-effort, local-only —
+      // never blocks connect() on a slow/large history scan.
+      final storedRetention = await _secureStore.readKey(_kVoiceRetentionDays);
+      if (storedRetention != null) {
+        voiceRetentionDays = int.tryParse(storedRetention) ?? voiceRetentionDays;
+      }
+      unawaited(_sweepExpiredVoiceMessages());
 
       // Push notifications (Feature A): request permission only now that
       // there's a reason to (never before Connect — see main.dart/README).
@@ -237,6 +261,15 @@ class AppState extends ChangeNotifier {
     return p.join(docs.path, 'private_messenger.db');
   }
 
+  /// Directory for locally-set profile/contact photos (Feature C) — never
+  /// uploaded anywhere, just app-local files referenced by path from
+  /// self_profile/contacts rows. Created on first use by callers (see
+  /// ProfileScreen/ContactDetailScreen), not eagerly here.
+  Future<String> profilePhotosDir() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return p.join(docs.path, 'profile_photos');
+  }
+
   /// Full manual reset for a device stuck with an unusable encrypted
   /// store (see SecureStore's docstring for the automatic version of
   /// this — this is the explicit, user-triggered escape hatch for cases
@@ -257,6 +290,7 @@ class AppState extends ChangeNotifier {
     _db = null;
     _signal = null;
     _relay = null;
+    _media = null;
     pendingChatPeer = null;
 
     try {
@@ -276,6 +310,13 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('AppState.resetEncryption: deleting the local DB file failed: $e');
+    }
+
+    try {
+      final dir = Directory(await profilePhotosDir());
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      debugPrint('AppState.resetEncryption: deleting profile photos failed: $e');
     }
 
     userId = null;
@@ -372,6 +413,12 @@ class AppState extends ChangeNotifier {
     final db = _db;
     final signal = _signal;
     if (db == null || signal == null) return;
+    // Feature C blocking: the relay already forwarded this frame (it can't
+    // enforce blocking — see the plan's "client-side only" decision), so
+    // the only thing this device controls is never decrypting/showing/
+    // acknowledging it. No receipt is sent either, so (as far as this
+    // protocol can signal) the sender never learns they were blocked.
+    if (db.isBlocked(from)) return;
     try {
       final plaintext = await signal.decrypt(from, ciphertext);
       final payload = WirePayload.decode(plaintext);
@@ -394,6 +441,31 @@ class AppState extends ChangeNotifier {
           db.applyReceipt(payload.ids, MessageStatus.delivered);
         case WireKind.read:
           db.applyReceipt(payload.ids, MessageStatus.read);
+        case WireKind.media:
+          db.addContact(from);
+          db.saveMediaMessage(
+            from,
+            outgoing: false,
+            body: _mediaPlaceholderBody(payload.mediaType, payload.fileName),
+            msgId: payload.id,
+            mediaId: payload.mediaId!,
+            mediaType: payload.mediaType!,
+            mediaKey: payload.keyB64!,
+            mediaNonce: payload.nonceB64!,
+            mediaFileName: payload.fileName,
+            mediaDurationMs: payload.durationMs,
+          );
+          // Not downloaded eagerly — ChatScreen fetches on first display
+          // (tap-to-expand/play) via ensureMediaDownloaded, same as the
+          // plan's "don't eagerly download" decision.
+          if (payload.id != null) {
+            if (_activeChatPeer == from) {
+              await _sendReceipt(from, WirePayload.read([payload.id!]));
+              db.markReadReceiptsSent([payload.id!]);
+            } else {
+              await _sendReceipt(from, WirePayload.delivered([payload.id!]));
+            }
+          }
       }
     } catch (e) {
       // Undecryptable frame — record the failure instead of crashing.
@@ -457,6 +529,32 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // --- Feature C: profile, contact annotations, blocking ------------------
+
+  String? contactPhotoPath(String peer) => _db?.contactPhotoPath(peer);
+  String? contactNote(String peer) => _db?.contactNote(peer);
+
+  void setContactAnnotations(String peer, {String? photoPath, String? note}) {
+    _db?.setContactAnnotations(peer, photoPath: photoPath, note: note);
+    notifyListeners();
+  }
+
+  bool isBlocked(String peer) => _db?.isBlocked(peer) ?? false;
+
+  void setBlocked(String peer, bool blocked) {
+    _db?.setBlocked(peer, blocked);
+    notifyListeners();
+  }
+
+  List<String> get blockedContacts => _db?.blockedContacts() ?? const [];
+
+  SelfProfile get selfProfile => _db?.selfProfile() ?? const SelfProfile();
+
+  void setSelfProfile({String? displayName, String? photoPath, String? bio}) {
+    _db?.setSelfProfile(displayName: displayName, photoPath: photoPath, bio: bio);
+    notifyListeners();
+  }
+
   Future<void> sendMessage(String peer, String text) async {
     final signal = _signal;
     final relay = _relay;
@@ -464,12 +562,148 @@ class AppState extends ChangeNotifier {
     if (signal == null || relay == null || db == null) {
       throw StateError('Not connected');
     }
+    if (db.isBlocked(peer)) {
+      throw StateError('Cannot message a blocked contact — unblock them first');
+    }
     final payload = WirePayload.chat(text);
     final envelope = await signal.encrypt(peer, payload.encode());
     relay.sendMessage(peer, envelope);
     db.saveMessage(peer, outgoing: true, body: text, msgId: payload.id);
     notifyListeners();
   }
+
+  /// Feature B: encrypts+uploads [bytes] (see MediaService) then sends the
+  /// resulting key/nonce/metadata over the same Signal-encrypted channel
+  /// as a normal chat message — see wire_payload.dart's WirePayload.media
+  /// docstring for why attachments work this way instead of going through
+  /// the Double Ratchet directly. [mediaType] is one of 'image'/'voice'/
+  /// 'file' (matches the backend's _ALLOWED_MEDIA_TYPES).
+  Future<void> sendMedia(
+    String peer,
+    Uint8List bytes, {
+    required String mediaType,
+    required String fileName,
+    required String mimeType,
+    int? durationMs,
+  }) async {
+    final signal = _signal;
+    final relay = _relay;
+    final db = _db;
+    final media = _media;
+    final uid = userId;
+    if (signal == null || relay == null || db == null || media == null || uid == null) {
+      throw StateError('Not connected');
+    }
+    if (db.isBlocked(peer)) {
+      throw StateError('Cannot message a blocked contact — unblock them first');
+    }
+
+    final uploaded = await media.encryptAndUpload(
+      bytes: bytes,
+      senderId: uid,
+      recipientId: peer,
+      mediaType: mediaType,
+      fileName: fileName,
+    );
+    final payload = WirePayload.media(
+      mediaId: uploaded.mediaId,
+      mediaType: mediaType,
+      fileName: fileName,
+      mimeType: mimeType,
+      keyB64: uploaded.keyB64,
+      nonceB64: uploaded.nonceB64,
+      sizeBytes: bytes.length,
+      durationMs: durationMs,
+    );
+    final envelope = await signal.encrypt(peer, payload.encode());
+    relay.sendMessage(peer, envelope);
+
+    // Cache the plaintext locally too (we already have the bytes — no
+    // need to round-trip through our own upload to "download" them back)
+    // so the outgoing bubble can render immediately.
+    final cacheDirPath = p.join((await getTemporaryDirectory()).path, 'media_cache');
+    final cacheDir = Directory(cacheDirPath);
+    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
+    final localPath = p.join(cacheDirPath, '${uploaded.mediaId}${p.extension(fileName)}');
+    await File(localPath).writeAsBytes(bytes);
+
+    db.saveMediaMessage(
+      peer,
+      outgoing: true,
+      body: _mediaPlaceholderBody(mediaType, fileName),
+      msgId: payload.id,
+      mediaId: uploaded.mediaId,
+      mediaType: mediaType,
+      mediaKey: uploaded.keyB64,
+      mediaNonce: uploaded.nonceB64,
+      mediaFileName: fileName,
+      mediaDurationMs: durationMs,
+      mediaLocalPath: localPath,
+    );
+    notifyListeners();
+  }
+
+  /// Downloads+decrypts [message]'s attachment on first display (see
+  /// ChatScreen) and caches the local path back into its row so later
+  /// opens don't re-fetch it. No-ops (returns the existing path) if
+  /// already cached. Rethrows [MediaServiceException] on failure — the UI
+  /// shows that as a retry-able error rather than a permanent state.
+  Future<String> ensureMediaDownloaded(ChatMessage message) async {
+    final cached = message.mediaLocalPath;
+    if (cached != null && await File(cached).exists()) return cached;
+    final media = _media;
+    if (media == null) throw StateError('Not connected');
+    final path = await media.downloadAndDecrypt(
+      mediaId: message.mediaId!,
+      keyB64: message.mediaKey!,
+      nonceB64: message.mediaNonce!,
+      fileName: message.mediaFileName ?? message.mediaId!,
+    );
+    _db?.setMediaLocalPath(message.mediaId!, path);
+    notifyListeners();
+    return path;
+  }
+
+  /// Persists the auto-delete window (Settings UI) and immediately
+  /// re-sweeps — shortening the window should take effect right away,
+  /// not just for future messages.
+  Future<void> setVoiceRetentionDays(int days) async {
+    voiceRetentionDays = days;
+    await _secureStore.writeKey(_kVoiceRetentionDays, days.toString());
+    notifyListeners();
+    unawaited(_sweepExpiredVoiceMessages());
+  }
+
+  /// Feature B janitor: deletes local audio for voice messages older than
+  /// [voiceRetentionDays] (0 = disabled — spec: "auto-delete after 7
+  /// days (configurable)"). Local-only, no server round-trip — the
+  /// server-side 30-day media TTL (main.py's MEDIA_DIR sweep) is a
+  /// separate, unrelated cleanup of the uploaded ciphertext, not this
+  /// device's decrypted cache. Best-effort: a failure deleting one file
+  /// doesn't stop the rest from being processed.
+  Future<void> _sweepExpiredVoiceMessages() async {
+    final db = _db;
+    if (db == null || voiceRetentionDays <= 0) return;
+    final cutoff = DateTime.now().subtract(Duration(days: voiceRetentionDays));
+    for (final (rowId, ts, localPath) in db.voiceMessagesWithLocalAudio()) {
+      if (ts.isAfter(cutoff)) continue;
+      try {
+        final f = File(localPath);
+        if (await f.exists()) await f.delete();
+      } catch (e) {
+        debugPrint('AppState._sweepExpiredVoiceMessages: delete failed for $localPath: $e');
+      }
+      db.markMediaExpired(rowId);
+    }
+    notifyListeners();
+  }
+
+  static String _mediaPlaceholderBody(String? mediaType, String? fileName) => switch (mediaType) {
+        'image' => '📷 Photo',
+        'voice' => '🎤 Voice message',
+        'file' => '📎 ${fileName ?? 'File'}',
+        _ => '📎 Attachment',
+      };
 
   @override
   void dispose() {

@@ -37,6 +37,47 @@ void main() {
     });
   });
 
+  group('WirePayload media', () {
+    test('round-trips all fields including duration', () {
+      final p = WirePayload.media(
+        mediaId: 'srvid123',
+        mediaType: 'voice',
+        fileName: 'note.m4a',
+        mimeType: 'audio/m4a',
+        keyB64: 'a2V5Ynl0ZXM=',
+        nonceB64: 'bm9uY2VieXRlcw==',
+        sizeBytes: 4096,
+        durationMs: 12500,
+      );
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.media);
+      expect(decoded.id, p.id);
+      expect(decoded.mediaId, 'srvid123');
+      expect(decoded.mediaType, 'voice');
+      expect(decoded.fileName, 'note.m4a');
+      expect(decoded.mimeType, 'audio/m4a');
+      expect(decoded.keyB64, 'a2V5Ynl0ZXM=');
+      expect(decoded.nonceB64, 'bm9uY2VieXRlcw==');
+      expect(decoded.sizeBytes, 4096);
+      expect(decoded.durationMs, 12500);
+    });
+
+    test('durationMs is null for non-voice attachments', () {
+      final p = WirePayload.media(
+        mediaId: 'srvid456',
+        mediaType: 'image',
+        fileName: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        keyB64: 'a2V5',
+        nonceB64: 'bm9uY2U=',
+        sizeBytes: 1024,
+      );
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.media);
+      expect(decoded.durationMs, isNull);
+    });
+  });
+
   group('WirePayload legacy/malformed input', () {
     test('bare plaintext (pre-receipt client) decodes as an idless chat', () {
       final decoded = WirePayload.decode('just some old-format text');

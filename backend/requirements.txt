@@ -21,3 +21,6 @@ redis==5.2.1
 # FIREBASE_SERVICE_ACCOUNT_JSON just means no push notifications, see
 # that module's docstring.
 firebase-admin==6.5.0
+# Feature B: required by FastAPI's Form()/File() (media_upload's
+# multipart request parsing) — FastAPI doesn't bundle this itself.
+python-multipart==0.0.20

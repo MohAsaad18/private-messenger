@@ -85,6 +85,10 @@ void main() {
           stdout.writeln('[peer] phone marked ${payload.ids} DELIVERED (our message)');
         case WireKind.read:
           stdout.writeln('[peer] phone marked ${payload.ids} READ (our message)');
+        case WireKind.media:
+          stdout.writeln('[peer] received media attachment from $from '
+              '(type=${payload.mediaType}, id=${payload.mediaId}) — this manual '
+              'driver does not download/decrypt it, just logs receipt');
       }
     }
 

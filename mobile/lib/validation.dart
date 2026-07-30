@@ -65,6 +65,17 @@ String? validateDisplayName(String name, [AppLocalizations? loc]) {
   return null;
 }
 
+/// Feature C: own-profile bio, or a private note about a contact — both
+/// purely local (never transmitted, see LocalDatabase.selfProfile /
+/// .setContactAnnotations), same "cosmetic only" treatment as display
+/// names above, just a longer cap to fit an actual status line.
+String? validateBio(String bio, [AppLocalizations? loc]) {
+  if (bio.length > 160) {
+    return loc?.errorBioTooLong ?? 'Bio must be at most 160 characters';
+  }
+  return null;
+}
+
 /// Returns an error message, or null if [url] is a usable relay base URL.
 String? validateServerUrl(String url, [AppLocalizations? loc]) {
   if (url.isEmpty) return loc?.errorServerUrlRequired ?? 'Relay server URL is required';

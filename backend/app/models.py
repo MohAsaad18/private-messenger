@@ -85,6 +85,39 @@ class FcmToken(Base):
     last_notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Media(Base):
+    """Feature B: metadata for one encrypted attachment. The actual
+    ciphertext is NOT a column here — storing large binaries in a Postgres
+    bytea column bloats WAL/backups for no benefit — it's a file at
+    `backend/media/{id}` (see main.py's media_upload/media_download and
+    MEDIA_DIR). `id` is a server-generated unguessable token (like a user
+    id — see main.py's media_upload), the only thing that grants access to
+    the file, same "unguessable id + rate limiting = access control" model
+    as everywhere else in this backend (no accounts, no auth).
+
+    Like everything else in this app, the backend never sees plaintext:
+    `media_type`/`file_name` are visible metadata (needed to route/display
+    the attachment), but the file's actual bytes are AES-256-GCM ciphertext
+    encrypted on the sender's device with a per-file key that travels only
+    inside the Signal-encrypted WireKind.media payload — see mobile/lib/
+    media/media_service.dart."""
+
+    __tablename__ = "media"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    sender_id: Mapped[str] = mapped_column(String, index=True)
+    recipient_id: Mapped[str] = mapped_column(String, index=True)
+    media_type: Mapped[str] = mapped_column(String)
+    file_name: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Mapped[datetime], not Optional — see FcmToken.last_notified_at's
+    # comment for why any Union-typed Mapped[] here breaks under this
+    # environment's Python 3.14 + SQLAlchemy 2.0.36 combination.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class OfflineMessage(Base):
     """A relayed message queued because the recipient wasn't connected.
     `payload` is the JSON-encoded {"from": sender_id, "ciphertext": ...}

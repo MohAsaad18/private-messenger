@@ -65,6 +65,11 @@ class LocalDatabase implements ProtocolStorage {
         status INTEGER NOT NULL DEFAULT 0,
         read_receipt_sent INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS idx_messages_peer ON messages (peer, id);
+      CREATE TABLE IF NOT EXISTS self_profile (
+        id INTEGER PRIMARY KEY CHECK (id = 0),
+        display_name TEXT,
+        photo_path TEXT,
+        bio TEXT);
     ''');
     _migrate(db);
     return LocalDatabase._(db);
@@ -78,6 +83,21 @@ class LocalDatabase implements ProtocolStorage {
       'ALTER TABLE messages ADD COLUMN status INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE messages ADD COLUMN read_receipt_sent INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE contacts ADD COLUMN display_name TEXT',
+      // Feature C: local-only per-contact annotations (never transmitted —
+      // see ContactDetailScreen's docstring) and the block list.
+      'ALTER TABLE contacts ADD COLUMN photo_path TEXT',
+      'ALTER TABLE contacts ADD COLUMN note TEXT',
+      'ALTER TABLE contacts ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0',
+      // Feature B: media attachment metadata on a message row. NULL for
+      // ordinary text messages — see MediaService/AppState.sendMedia.
+      'ALTER TABLE messages ADD COLUMN media_id TEXT',
+      'ALTER TABLE messages ADD COLUMN media_type TEXT',
+      'ALTER TABLE messages ADD COLUMN media_key TEXT',
+      'ALTER TABLE messages ADD COLUMN media_nonce TEXT',
+      'ALTER TABLE messages ADD COLUMN media_file_name TEXT',
+      'ALTER TABLE messages ADD COLUMN media_duration_ms INTEGER',
+      'ALTER TABLE messages ADD COLUMN media_local_path TEXT',
+      'ALTER TABLE messages ADD COLUMN media_expired INTEGER NOT NULL DEFAULT 0',
     ]) {
       try {
         db.execute(ddl);
@@ -101,14 +121,22 @@ class LocalDatabase implements ProtocolStorage {
         CREATE TABLE identities (
           name TEXT NOT NULL, device_id INTEGER NOT NULL, identity BLOB NOT NULL,
           PRIMARY KEY (name, device_id));
-        CREATE TABLE contacts (user_id TEXT PRIMARY KEY, display_name TEXT);
+        CREATE TABLE contacts (
+          user_id TEXT PRIMARY KEY, display_name TEXT,
+          photo_path TEXT, note TEXT, is_blocked INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           peer TEXT NOT NULL, outgoing INTEGER NOT NULL,
           body TEXT NOT NULL, ts INTEGER NOT NULL,
           msg_id TEXT,
           status INTEGER NOT NULL DEFAULT 0,
-          read_receipt_sent INTEGER NOT NULL DEFAULT 0);
+          read_receipt_sent INTEGER NOT NULL DEFAULT 0,
+          media_id TEXT, media_type TEXT, media_key TEXT, media_nonce TEXT,
+          media_file_name TEXT, media_duration_ms INTEGER,
+          media_local_path TEXT, media_expired INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE self_profile (
+          id INTEGER PRIMARY KEY CHECK (id = 0),
+          display_name TEXT, photo_path TEXT, bio TEXT);
       ''');
   }
 
@@ -229,6 +257,75 @@ class LocalDatabase implements ProtocolStorage {
       'display_name = COALESCE(excluded.display_name, contacts.display_name)',
       [userId, displayName]);
 
+  // --- Feature C: local-only contact annotations + blocking --------------
+  //
+  // photo_path/note are exactly like display_name: private, per-device,
+  // never transmitted to the contact or the server (confirmed design
+  // decision — see the Features B+C plan). They're your own annotations
+  // about a contact, not that contact's real self-chosen profile.
+
+  /// Absolute path to the locally-set photo for [userId], or null.
+  String? contactPhotoPath(String userId) {
+    final rs = _db.select(
+        'SELECT photo_path FROM contacts WHERE user_id = ?', [userId]);
+    return rs.isEmpty ? null : rs.first['photo_path'] as String?;
+  }
+
+  /// Your private note about [userId] (not their status — they never set
+  /// this, you do), or null.
+  String? contactNote(String userId) {
+    final rs =
+        _db.select('SELECT note FROM contacts WHERE user_id = ?', [userId]);
+    return rs.isEmpty ? null : rs.first['note'] as String?;
+  }
+
+  void setContactAnnotations(String userId, {String? photoPath, String? note}) {
+    addContact(userId);
+    _db.execute(
+        'UPDATE contacts SET photo_path = ?, note = ? WHERE user_id = ?',
+        [photoPath, note, userId]);
+  }
+
+  bool isBlocked(String userId) {
+    final rs = _db.select(
+        'SELECT is_blocked FROM contacts WHERE user_id = ?', [userId]);
+    return rs.isNotEmpty && (rs.first['is_blocked'] as int) == 1;
+  }
+
+  void setBlocked(String userId, bool blocked) {
+    addContact(userId);
+    _db.execute('UPDATE contacts SET is_blocked = ? WHERE user_id = ?',
+        [blocked ? 1 : 0, userId]);
+  }
+
+  List<String> blockedContacts() => [
+        for (final row in _db.select(
+            'SELECT user_id FROM contacts WHERE is_blocked = 1 ORDER BY user_id'))
+          row['user_id'] as String,
+      ];
+
+  // --- Feature C: own profile (local-only, never transmitted) ------------
+
+  SelfProfile selfProfile() {
+    final rs = _db.select(
+        'SELECT display_name, photo_path, bio FROM self_profile WHERE id = 0');
+    if (rs.isEmpty) return const SelfProfile();
+    final row = rs.first;
+    return SelfProfile(
+      displayName: row['display_name'] as String?,
+      photoPath: row['photo_path'] as String?,
+      bio: row['bio'] as String?,
+    );
+  }
+
+  void setSelfProfile({String? displayName, String? photoPath, String? bio}) =>
+      _db.execute(
+          'INSERT INTO self_profile (id, display_name, photo_path, bio) '
+          'VALUES (0, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET '
+          'display_name = excluded.display_name, '
+          'photo_path = excluded.photo_path, bio = excluded.bio',
+          [displayName, photoPath, bio]);
+
   void saveMessage(String peer,
           {required bool outgoing, required String body, String? msgId}) =>
       _db.execute(
@@ -241,6 +338,75 @@ class LocalDatabase implements ProtocolStorage {
             DateTime.now().millisecondsSinceEpoch,
             msgId,
           ]);
+
+  /// Like [saveMessage] but for a media attachment (Feature B) — [body] is
+  /// a short human-readable placeholder (e.g. "[image]"), the real payload
+  /// lives in the media_* columns. [mediaKey]/[mediaNonce] are the base64
+  /// AES-GCM key/nonce carried inside the Signal-encrypted WireKind.media
+  /// payload (see wire_payload.dart) — stored locally so the message can be
+  /// re-downloaded/decrypted later without re-fetching them from the peer.
+  void saveMediaMessage(
+    String peer, {
+    required bool outgoing,
+    required String body,
+    String? msgId,
+    required String mediaId,
+    required String mediaType,
+    required String mediaKey,
+    required String mediaNonce,
+    String? mediaFileName,
+    int? mediaDurationMs,
+    String? mediaLocalPath,
+  }) =>
+      _db.execute(
+          'INSERT INTO messages (peer, outgoing, body, ts, msg_id, media_id, '
+          'media_type, media_key, media_nonce, media_file_name, '
+          'media_duration_ms, media_local_path) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            peer,
+            outgoing ? 1 : 0,
+            body,
+            DateTime.now().millisecondsSinceEpoch,
+            msgId,
+            mediaId,
+            mediaType,
+            mediaKey,
+            mediaNonce,
+            mediaFileName,
+            mediaDurationMs,
+            mediaLocalPath,
+          ]);
+
+  /// Records where a media attachment's decrypted bytes were cached after
+  /// [MediaService.downloadAndDecrypt] — so re-opening the chat shows it
+  /// instantly instead of re-downloading.
+  void setMediaLocalPath(String mediaId, String localPath) => _db.execute(
+      'UPDATE messages SET media_local_path = ? WHERE media_id = ?',
+      [localPath, mediaId]);
+
+  /// Marks a voice message's local audio as deleted by the auto-delete
+  /// janitor (Settings-configurable retention window) — see AppState's
+  /// startup cleanup pass. Only ever applies to already-downloaded voice
+  /// messages; text/image/file attachments are untouched by that janitor.
+  void markMediaExpired(int messageRowId) => _db.execute(
+      'UPDATE messages SET media_expired = 1, media_local_path = NULL '
+      'WHERE id = ?',
+      [messageRowId]);
+
+  /// Row ids + local paths of voice messages with a cached local file,
+  /// for the auto-delete janitor to scan by age.
+  List<(int, DateTime, String)> voiceMessagesWithLocalAudio() => [
+        for (final row in _db.select(
+            "SELECT id, ts, media_local_path FROM messages "
+            "WHERE media_type = 'voice' AND media_local_path IS NOT NULL "
+            "AND media_expired = 0"))
+          (
+            row['id'] as int,
+            DateTime.fromMillisecondsSinceEpoch(row['ts'] as int),
+            row['media_local_path'] as String,
+          ),
+      ];
 
   /// Applies a delivered/read receipt to our OUTGOING messages. Status only
   /// moves forward (sent -> delivered -> read) — a late "delivered" can't
@@ -274,16 +440,27 @@ class LocalDatabase implements ProtocolStorage {
 
   List<ChatMessage> messages(String peer) => [
         for (final row in _db.select(
-            'SELECT outgoing, body, ts, msg_id, status FROM messages '
-            'WHERE peer = ? ORDER BY id',
+            'SELECT id, outgoing, body, ts, msg_id, status, media_id, '
+            'media_type, media_key, media_nonce, media_file_name, '
+            'media_duration_ms, media_local_path, media_expired '
+            'FROM messages WHERE peer = ? ORDER BY id',
             [peer]))
           ChatMessage(
+            rowId: row['id'] as int,
             outgoing: (row['outgoing'] as int) == 1,
             body: row['body'] as String,
             timestamp:
                 DateTime.fromMillisecondsSinceEpoch(row['ts'] as int),
             msgId: row['msg_id'] as String?,
             status: MessageStatus.values[row['status'] as int],
+            mediaId: row['media_id'] as String?,
+            mediaType: row['media_type'] as String?,
+            mediaKey: row['media_key'] as String?,
+            mediaNonce: row['media_nonce'] as String?,
+            mediaFileName: row['media_file_name'] as String?,
+            mediaDurationMs: row['media_duration_ms'] as int?,
+            mediaLocalPath: row['media_local_path'] as String?,
+            mediaExpired: (row['media_expired'] as int) == 1,
           ),
       ];
 }
@@ -294,16 +471,50 @@ enum MessageStatus { sent, delivered, read }
 
 class ChatMessage {
   const ChatMessage({
+    required this.rowId,
     required this.outgoing,
     required this.body,
     required this.timestamp,
     this.msgId,
     this.status = MessageStatus.sent,
+    this.mediaId,
+    this.mediaType,
+    this.mediaKey,
+    this.mediaNonce,
+    this.mediaFileName,
+    this.mediaDurationMs,
+    this.mediaLocalPath,
+    this.mediaExpired = false,
   });
 
+  final int rowId;
   final bool outgoing;
   final String body;
   final DateTime timestamp;
   final String? msgId;
   final MessageStatus status;
+
+  /// Feature B: non-null exactly when this message is a media attachment
+  /// (image/voice/file) rather than plain text — see MediaService and
+  /// AppState.sendMedia/_onIncoming.
+  final String? mediaId;
+  final String? mediaType;
+  final String? mediaKey;
+  final String? mediaNonce;
+  final String? mediaFileName;
+  final int? mediaDurationMs;
+  final String? mediaLocalPath;
+  final bool mediaExpired;
+
+  bool get isMedia => mediaId != null;
+}
+
+/// Own profile (Feature C) — local-only, never sent to the server or any
+/// contact. See LocalDatabase.selfProfile/setSelfProfile.
+class SelfProfile {
+  const SelfProfile({this.displayName, this.photoPath, this.bio});
+
+  final String? displayName;
+  final String? photoPath;
+  final String? bio;
 }

@@ -12,6 +12,9 @@ venv/
 infra/.env
 .env
 backend/.env
+# Feature B: locally-stored encrypted attachments (runtime data, not
+# secrets themselves, but never belongs in git — see main.py's MEDIA_DIR).
+backend/media/
 
 # Push notifications (Feature A). google-services.json is deliberately
 # NOT ignored — it's tracked (see README's Feature A section): Google's

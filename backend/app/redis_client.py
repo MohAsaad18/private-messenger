@@ -131,7 +131,12 @@ async def set_online(user_id: str, ttl_seconds: int = 60) -> None:
 
 async def set_offline(user_id: str) -> None:
     try:
-        await get_redis().delete(f"presence:{user_id}")
+        r = get_redis()
+        await r.delete(f"presence:{user_id}")
+        # No TTL/expiry on this one deliberately — unlike presence:*, this
+        # is meant to survive and answer "when were they last online" long
+        # after the session ended, for Feature C's "Last seen X ago".
+        await r.set(f"lastseen:{user_id}", str(time.time()))
     except Exception as e:
         logger.warning("Redis unreachable for set_offline(%s): %s", user_id, e)
 
@@ -142,3 +147,16 @@ async def is_online(user_id: str) -> bool:
     except Exception as e:
         logger.warning("Redis unreachable for is_online(%s): %s", user_id, e)
         return False
+
+
+async def get_last_seen(user_id: str) -> float | None:
+    """Unix timestamp of this user's last set_offline() call, or None if
+    they've never disconnected on this Redis instance (never connected
+    yet, or Redis was flushed/restarted since — best-effort infra, same
+    caveat as everything else in this module)."""
+    try:
+        value = await get_redis().get(f"lastseen:{user_id}")
+        return float(value) if value is not None else None
+    except Exception as e:
+        logger.warning("Redis unreachable for get_last_seen(%s): %s", user_id, e)
+        return None

@@ -41,6 +41,26 @@ dependencies:
   # Shows a notification banner while the app is in the foreground — FCM
   # only auto-displays "notification" messages when backgrounded/terminated.
   flutter_local_notifications: ^18.0.1
+  # Features B+C: media attachments + profile/contact photos.
+  # Camera/gallery capture — own profile photo (Feature C), contact photo
+  # annotations (Feature C), and image attachments (Feature B).
+  image_picker: ^1.1.2
+  # Arbitrary file selection for Feature B's file-attachment type.
+  file_picker: ^8.1.4
+  # Compresses images to Feature B's 2MB cap before they're encrypted —
+  # native platform compressor, avoids a slow pure-Dart re-encode loop.
+  flutter_image_compress: ^2.3.0
+  # Voice message recording (Feature B) — also exposes an amplitude
+  # stream used to build the waveform display, so no separate waveform
+  # package is needed.
+  record: ^5.2.0
+  # Voice message playback (Feature B).
+  audioplayers: ^6.1.0
+  # AES-256-GCM for Feature B's per-file media encryption — see
+  # media_service.dart's docstring for why attachments use a symmetric
+  # key exchanged over the Signal channel rather than the Double Ratchet
+  # directly.
+  cryptography: ^2.7.0
 
 dev_dependencies:
   flutter_test:

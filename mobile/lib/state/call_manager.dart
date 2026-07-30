@@ -29,6 +29,11 @@ class CallManager extends ChangeNotifier {
   final WebRTCService _webrtc;
   RelayClient? _relay;
 
+  /// Feature C blocking check, wired by AppState (bind isn't a natural fit
+  /// here since this needs LocalDatabase, which CallManager otherwise has
+  /// no reason to know about). Null (never blocked) until AppState sets it.
+  bool Function(String peerId)? isBlocked;
+
   CallStatus status = CallStatus.idle;
   String? peerId;
   String? lastError;
@@ -51,6 +56,11 @@ class CallManager extends ChangeNotifier {
 
   Future<void> startCall(String peer) async {
     if (status != CallStatus.idle) return;
+    if (isBlocked?.call(peer) ?? false) {
+      lastError = 'Cannot call a blocked contact — unblock them first';
+      notifyListeners();
+      return;
+    }
     peerId = peer;
     status = CallStatus.outgoingRinging;
     lastError = null;
@@ -96,6 +106,14 @@ class CallManager extends ChangeNotifier {
       String from, String type, Map<String, dynamic> payload) async {
     switch (type) {
       case 'offer':
+        if (isBlocked?.call(from) ?? false) {
+          // Dropped silently — no hangup, no signal back at all — so this
+          // looks identical to "recipient offline" from the caller's side
+          // (their UI just rings out to nothing) rather than a "busy"
+          // reply, which would at least reveal we're online. See the
+          // Features B+C plan's blocking design note.
+          return;
+        }
         if (status != CallStatus.idle) {
           // Already on a call (or ringing) — tell them we're busy.
           _relay?.sendSignal(from, 'hangup', {});

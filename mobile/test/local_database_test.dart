@@ -121,6 +121,161 @@ void main() {
     });
   });
 
+  group('LocalDatabase Feature C: blocking + contact annotations', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('a fresh contact is not blocked', () {
+      expect(db.isBlocked('bob'), isFalse);
+    });
+
+    test('setBlocked(true) then isBlocked reflects it, and it is listed', () {
+      db.setBlocked('bob', true);
+      expect(db.isBlocked('bob'), isTrue);
+      expect(db.blockedContacts(), ['bob']);
+    });
+
+    test('setBlocked(false) unblocks and removes from the list', () {
+      db.setBlocked('bob', true);
+      db.setBlocked('bob', false);
+      expect(db.isBlocked('bob'), isFalse);
+      expect(db.blockedContacts(), isEmpty);
+    });
+
+    test('setBlocked on a not-yet-added contact creates the row (addContact is implicit)', () {
+      db.setBlocked('stranger', true);
+      expect(db.isBlocked('stranger'), isTrue);
+    });
+
+    test('contact photo/note annotations round-trip and default to null', () {
+      expect(db.contactPhotoPath('bob'), isNull);
+      expect(db.contactNote('bob'), isNull);
+      db.setContactAnnotations('bob', photoPath: '/tmp/bob.jpg', note: 'met at work');
+      expect(db.contactPhotoPath('bob'), '/tmp/bob.jpg');
+      expect(db.contactNote('bob'), 'met at work');
+    });
+
+    test('blocking a contact does not clobber their existing nickname', () {
+      db.addContact('bob', displayName: 'Bob');
+      db.setBlocked('bob', true);
+      expect(db.displayName('bob'), 'Bob');
+    });
+  });
+
+  group('LocalDatabase Feature C: self profile', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('defaults to an empty profile before anything is set', () {
+      final profile = db.selfProfile();
+      expect(profile.displayName, isNull);
+      expect(profile.photoPath, isNull);
+      expect(profile.bio, isNull);
+    });
+
+    test('setSelfProfile then selfProfile round-trips all fields', () {
+      db.setSelfProfile(displayName: 'Alice', photoPath: '/tmp/me.jpg', bio: 'busy');
+      final profile = db.selfProfile();
+      expect(profile.displayName, 'Alice');
+      expect(profile.photoPath, '/tmp/me.jpg');
+      expect(profile.bio, 'busy');
+    });
+
+    test('setSelfProfile called again overwrites rather than duplicating', () {
+      db.setSelfProfile(displayName: 'Alice', bio: 'first');
+      db.setSelfProfile(displayName: 'Alice 2', bio: 'second');
+      final profile = db.selfProfile();
+      expect(profile.displayName, 'Alice 2');
+      expect(profile.bio, 'second');
+    });
+  });
+
+  group('LocalDatabase Feature B: media messages', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('saveMediaMessage stores media fields and isMedia is true', () {
+      db.saveMediaMessage(
+        'bob',
+        outgoing: true,
+        body: '📷 Photo',
+        msgId: 'm1',
+        mediaId: 'srv123',
+        mediaType: 'image',
+        mediaKey: 'a2V5',
+        mediaNonce: 'bm9uY2U=',
+        mediaFileName: 'photo.jpg',
+        mediaLocalPath: '/tmp/photo.jpg',
+      );
+      final m = db.messages('bob').single;
+      expect(m.isMedia, isTrue);
+      expect(m.mediaId, 'srv123');
+      expect(m.mediaType, 'image');
+      expect(m.mediaKey, 'a2V5');
+      expect(m.mediaNonce, 'bm9uY2U=');
+      expect(m.mediaFileName, 'photo.jpg');
+      expect(m.mediaLocalPath, '/tmp/photo.jpg');
+      expect(m.mediaExpired, isFalse);
+    });
+
+    test('a plain text message is not media', () {
+      db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
+      expect(db.messages('bob').single.isMedia, isFalse);
+    });
+
+    test('setMediaLocalPath updates the cached path after a later download', () {
+      db.saveMediaMessage(
+        'bob',
+        outgoing: false,
+        body: '🎤 Voice message',
+        msgId: 'm1',
+        mediaId: 'srv456',
+        mediaType: 'voice',
+        mediaKey: 'a2V5',
+        mediaNonce: 'bm9uY2U=',
+        mediaDurationMs: 5000,
+      );
+      expect(db.messages('bob').single.mediaLocalPath, isNull);
+      db.setMediaLocalPath('srv456', '/tmp/voice.m4a');
+      expect(db.messages('bob').single.mediaLocalPath, '/tmp/voice.m4a');
+    });
+
+    test('voiceMessagesWithLocalAudio only returns downloaded, non-expired voice messages', () {
+      db.saveMediaMessage('bob',
+          outgoing: false, body: 'v', msgId: 'm1', mediaId: 'v1', mediaType: 'voice',
+          mediaKey: 'k', mediaNonce: 'n', mediaLocalPath: '/tmp/v1.m4a');
+      db.saveMediaMessage('bob',
+          outgoing: false, body: 'v', msgId: 'm2', mediaId: 'v2', mediaType: 'voice',
+          mediaKey: 'k', mediaNonce: 'n'); // not downloaded yet
+      db.saveMediaMessage('bob',
+          outgoing: false, body: 'i', msgId: 'm3', mediaId: 'i1', mediaType: 'image',
+          mediaKey: 'k', mediaNonce: 'n', mediaLocalPath: '/tmp/i1.jpg');
+
+      final voiceWithAudio = db.voiceMessagesWithLocalAudio();
+      expect(voiceWithAudio, hasLength(1));
+      expect(voiceWithAudio.single.$3, '/tmp/v1.m4a');
+    });
+
+    test('markMediaExpired clears the local path and marks expired', () {
+      db.saveMediaMessage('bob',
+          outgoing: false, body: 'v', msgId: 'm1', mediaId: 'v1', mediaType: 'voice',
+          mediaKey: 'k', mediaNonce: 'n', mediaLocalPath: '/tmp/v1.m4a');
+      final rowId = db.voiceMessagesWithLocalAudio().single.$1;
+      db.markMediaExpired(rowId);
+
+      final m = db.messages('bob').single;
+      expect(m.mediaExpired, isTrue);
+      expect(m.mediaLocalPath, isNull);
+      expect(db.voiceMessagesWithLocalAudio(), isEmpty);
+    });
+  });
+
   group('LocalDatabase schema migration', () {
     test('opening a pre-display-name database adds the new column', () {
       final dir = Directory.systemTemp.createTempSync('pm_migration_test');
