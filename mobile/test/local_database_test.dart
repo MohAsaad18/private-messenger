@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -273,6 +274,111 @@ void main() {
       expect(m.mediaExpired, isTrue);
       expect(m.mediaLocalPath, isNull);
       expect(db.voiceMessagesWithLocalAudio(), isEmpty);
+    });
+  });
+
+  group('LocalDatabase Feature D: groups', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('createGroup stores name/admin and all members, isGroup becomes true', () {
+      db.createGroup('g1', name: 'Family', adminId: 'alice',
+          memberIds: ['alice', 'bob', 'carol']);
+      expect(db.isGroup('g1'), isTrue);
+      final info = db.group('g1');
+      expect(info, isNotNull);
+      expect(info!.name, 'Family');
+      expect(info.adminId, 'alice');
+      expect(db.groupMembers('g1'), ['alice', 'bob', 'carol']);
+    });
+
+    test('a random unknown id is not a group', () {
+      expect(db.isGroup('nope'), isFalse);
+      expect(db.group('nope'), isNull);
+    });
+
+    test('addGroupMember/removeGroupMember update the roster', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice']);
+      db.addGroupMember('g1', 'bob');
+      expect(db.groupMembers('g1'), ['alice', 'bob']);
+      db.removeGroupMember('g1', 'alice');
+      expect(db.groupMembers('g1'), ['bob']);
+    });
+
+    test('addGroupMember is idempotent (no duplicate rows)', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice']);
+      db.addGroupMember('g1', 'bob');
+      db.addGroupMember('g1', 'bob');
+      expect(db.groupMembers('g1'), ['alice', 'bob']);
+    });
+
+    test('renameGroup updates the name only', () {
+      db.createGroup('g1', name: 'Old', adminId: 'alice', memberIds: ['alice']);
+      db.renameGroup('g1', 'New');
+      expect(db.group('g1')!.name, 'New');
+      expect(db.group('g1')!.adminId, 'alice');
+    });
+
+    test('setGroupPhoto sets and clears the local-only photo path', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice']);
+      expect(db.group('g1')!.photoPath, isNull);
+      db.setGroupPhoto('g1', '/tmp/group.jpg');
+      expect(db.group('g1')!.photoPath, '/tmp/group.jpg');
+      db.setGroupPhoto('g1', null);
+      expect(db.group('g1')!.photoPath, isNull);
+    });
+
+    test('deleteGroup removes the group and all membership rows', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice', 'bob']);
+      db.deleteGroup('g1');
+      expect(db.isGroup('g1'), isFalse);
+      expect(db.groupMembers('g1'), isEmpty);
+    });
+
+    test('groups() lists all groups, ordered by name', () {
+      db.createGroup('g2', name: 'Zebra', adminId: 'alice', memberIds: ['alice']);
+      db.createGroup('g1', name: 'Apple', adminId: 'alice', memberIds: ['alice']);
+      final names = db.groups().map((g) => g.name).toList();
+      expect(names, ['Apple', 'Zebra']);
+    });
+
+    test('a group message stores sender_id; messages() surfaces it', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice', 'bob']);
+      db.saveMessage('g1', outgoing: false, body: 'hi', msgId: 'm1', senderId: 'bob');
+      final m = db.messages('g1').single;
+      expect(m.senderId, 'bob');
+      expect(m.outgoing, isFalse);
+    });
+
+    test('an outgoing group message has no sender_id (implied self)', () {
+      db.createGroup('g1', name: 'X', adminId: 'alice', memberIds: ['alice', 'bob']);
+      db.saveMessage('g1', outgoing: true, body: 'hi', msgId: 'm1');
+      expect(db.messages('g1').single.senderId, isNull);
+    });
+  });
+
+  group('LocalDatabase Feature D: sender key storage (ProtocolStorage)', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('getSenderKey returns null before anything is stored', () async {
+      expect(await db.getSenderKey('g1::alice::1'), isNull);
+    });
+
+    test('putSenderKey then getSenderKey round-trips the raw bytes', () async {
+      final bytes = Uint8List.fromList([1, 2, 3, 4, 5]);
+      await db.putSenderKey('g1::alice::1', bytes);
+      expect(await db.getSenderKey('g1::alice::1'), bytes);
+    });
+
+    test('deleteSenderKey removes it (used by forward-secrecy rotation)', () async {
+      await db.putSenderKey('g1::alice::1', Uint8List.fromList([9]));
+      await db.deleteSenderKey('g1::alice::1');
+      expect(await db.getSenderKey('g1::alice::1'), isNull);
     });
   });
 

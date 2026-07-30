@@ -89,6 +89,17 @@ void main() {
           stdout.writeln('[peer] received media attachment from $from '
               '(type=${payload.mediaType}, id=${payload.mediaId}) — this manual '
               'driver does not download/decrypt it, just logs receipt');
+        case WireKind.groupInvite:
+        case WireKind.groupKeyDistribution:
+        case WireKind.groupMemberAdded:
+        case WireKind.groupMemberRemoved:
+        case WireKind.groupRenamed:
+        case WireKind.groupLeft:
+          // Feature D control messages ride the same 1:1 channel this
+          // driver already decodes, but it only exercises the 1:1 phone
+          // <-> desktop path — no group state to react to here.
+          stdout.writeln('[peer] received group control message '
+              '(${payload.kind}) from $from — this manual driver ignores it');
       }
     }
 

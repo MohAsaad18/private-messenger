@@ -70,6 +70,18 @@ class LocalDatabase implements ProtocolStorage {
         display_name TEXT,
         photo_path TEXT,
         bio TEXT);
+      CREATE TABLE IF NOT EXISTS sender_keys (
+        key TEXT PRIMARY KEY, record BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        admin_id TEXT NOT NULL,
+        photo_path TEXT,
+        created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        PRIMARY KEY (group_id, user_id));
     ''');
     _migrate(db);
     return LocalDatabase._(db);
@@ -98,6 +110,11 @@ class LocalDatabase implements ProtocolStorage {
       'ALTER TABLE messages ADD COLUMN media_duration_ms INTEGER',
       'ALTER TABLE messages ADD COLUMN media_local_path TEXT',
       'ALTER TABLE messages ADD COLUMN media_expired INTEGER NOT NULL DEFAULT 0',
+      // Feature D: attributes an incoming GROUP message to the specific
+      // member who sent it. NULL for 1:1 messages (sender is implied by
+      // `peer`) and for all outgoing messages (always self). See
+      // LocalDatabase.saveGroupMessage.
+      'ALTER TABLE messages ADD COLUMN sender_id TEXT',
     ]) {
       try {
         db.execute(ddl);
@@ -133,10 +150,18 @@ class LocalDatabase implements ProtocolStorage {
           read_receipt_sent INTEGER NOT NULL DEFAULT 0,
           media_id TEXT, media_type TEXT, media_key TEXT, media_nonce TEXT,
           media_file_name TEXT, media_duration_ms INTEGER,
-          media_local_path TEXT, media_expired INTEGER NOT NULL DEFAULT 0);
+          media_local_path TEXT, media_expired INTEGER NOT NULL DEFAULT 0,
+          sender_id TEXT);
         CREATE TABLE self_profile (
           id INTEGER PRIMARY KEY CHECK (id = 0),
           display_name TEXT, photo_path TEXT, bio TEXT);
+        CREATE TABLE sender_keys (key TEXT PRIMARY KEY, record BLOB NOT NULL);
+        CREATE TABLE groups (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, admin_id TEXT NOT NULL,
+          photo_path TEXT, created_at INTEGER NOT NULL);
+        CREATE TABLE group_members (
+          group_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          PRIMARY KEY (group_id, user_id));
       ''');
   }
 
@@ -227,6 +252,99 @@ class LocalDatabase implements ProtocolStorage {
       _db.execute(
           'INSERT OR REPLACE INTO identities (name, device_id, identity) VALUES (?, ?, ?)',
           [name, deviceId, key]);
+
+  @override
+  Future<Uint8List?> getSenderKey(String key) async =>
+      _blob(_db.select('SELECT record FROM sender_keys WHERE key = ?', [key]), 'record');
+
+  @override
+  Future<void> putSenderKey(String key, Uint8List record) async => _db.execute(
+      'INSERT OR REPLACE INTO sender_keys (key, record) VALUES (?, ?)', [key, record]);
+
+  @override
+  Future<void> deleteSenderKey(String key) async =>
+      _db.execute('DELETE FROM sender_keys WHERE key = ?', [key]);
+
+  // --- Feature D: groups (entirely local — the server has no group ------
+  // concept at all, see AppState's group methods and main.py) ------------
+
+  /// Creates (or, for a rejoin/re-invite, overwrites the name/admin of) a
+  /// local group record with an initial member list. Idempotent-ish on
+  /// `id` like [addContact] — safe to call again if e.g. a duplicate
+  /// invite arrives.
+  void createGroup(String id,
+      {required String name, required String adminId, List<String> memberIds = const []}) {
+    _db.execute(
+        'INSERT OR REPLACE INTO groups (id, name, admin_id, created_at) VALUES (?, ?, ?, ?)',
+        [id, name, adminId, DateTime.now().millisecondsSinceEpoch]);
+    for (final userId in memberIds) {
+      addGroupMember(id, userId);
+    }
+  }
+
+  /// Whether [id] refers to a known local group — the only way this app
+  /// distinguishes a group chat from a 1:1 one, since `messages.peer`
+  /// holds either kind of id interchangeably (see this file's class docs
+  /// for why: group ids and user ids share the same random-token shape).
+  bool isGroup(String id) =>
+      _db.select('SELECT 1 FROM groups WHERE id = ?', [id]).isNotEmpty;
+
+  GroupInfo? group(String id) {
+    final rs = _db.select(
+        'SELECT id, name, admin_id, photo_path FROM groups WHERE id = ?', [id]);
+    if (rs.isEmpty) return null;
+    final row = rs.first;
+    return GroupInfo(
+      id: row['id'] as String,
+      name: row['name'] as String,
+      adminId: row['admin_id'] as String,
+      photoPath: row['photo_path'] as String?,
+    );
+  }
+
+  List<GroupInfo> groups() => [
+        for (final row in _db.select(
+            'SELECT id, name, admin_id, photo_path FROM groups ORDER BY name'))
+          GroupInfo(
+            id: row['id'] as String,
+            name: row['name'] as String,
+            adminId: row['admin_id'] as String,
+            photoPath: row['photo_path'] as String?,
+          ),
+      ];
+
+  void renameGroup(String id, String name) =>
+      _db.execute('UPDATE groups SET name = ? WHERE id = ?', [name, id]);
+
+  /// Local-only, like contact photos (see LocalDatabase.setContactAnnotations)
+  /// — never transmitted to any member.
+  void setGroupPhoto(String id, String? photoPath) =>
+      _db.execute('UPDATE groups SET photo_path = ? WHERE id = ?', [photoPath, id]);
+
+  void addGroupMember(String groupId, String userId) => _db.execute(
+      'INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?, ?)',
+      [groupId, userId]);
+
+  void removeGroupMember(String groupId, String userId) => _db.execute(
+      'DELETE FROM group_members WHERE group_id = ? AND user_id = ?', [groupId, userId]);
+
+  List<String> groupMembers(String groupId) => [
+        for (final row in _db.select(
+            'SELECT user_id FROM group_members WHERE group_id = ? ORDER BY user_id',
+            [groupId]))
+          row['user_id'] as String,
+      ];
+
+  /// Full local teardown for "I left" / "the group was disbanded" —
+  /// unlike removeGroupMember (one member), this drops the group record
+  /// itself and all membership rows. Message history is left alone
+  /// (same "history survives even after a contact relationship ends"
+  /// precedent this app already has — nothing currently deletes 1:1
+  /// history either).
+  void deleteGroup(String id) {
+    _db.execute('DELETE FROM groups WHERE id = ?', [id]);
+    _db.execute('DELETE FROM group_members WHERE group_id = ?', [id]);
+  }
 
   // --- App data: contacts + message history -------------------------------
 
@@ -326,17 +444,22 @@ class LocalDatabase implements ProtocolStorage {
           'photo_path = excluded.photo_path, bio = excluded.bio',
           [displayName, photoPath, bio]);
 
+  /// [senderId] (Feature D): which group member sent an INCOMING group
+  /// message — null for 1:1 (sender is implied by [peer]) and for all
+  /// outgoing messages (always self). See ChatMessage.senderId and
+  /// GroupChatScreen, which is the only reader that needs this.
   void saveMessage(String peer,
-          {required bool outgoing, required String body, String? msgId}) =>
+          {required bool outgoing, required String body, String? msgId, String? senderId}) =>
       _db.execute(
-          'INSERT INTO messages (peer, outgoing, body, ts, msg_id) '
-          'VALUES (?, ?, ?, ?, ?)',
+          'INSERT INTO messages (peer, outgoing, body, ts, msg_id, sender_id) '
+          'VALUES (?, ?, ?, ?, ?, ?)',
           [
             peer,
             outgoing ? 1 : 0,
             body,
             DateTime.now().millisecondsSinceEpoch,
             msgId,
+            senderId,
           ]);
 
   /// Like [saveMessage] but for a media attachment (Feature B) — [body] is
@@ -442,7 +565,7 @@ class LocalDatabase implements ProtocolStorage {
         for (final row in _db.select(
             'SELECT id, outgoing, body, ts, msg_id, status, media_id, '
             'media_type, media_key, media_nonce, media_file_name, '
-            'media_duration_ms, media_local_path, media_expired '
+            'media_duration_ms, media_local_path, media_expired, sender_id '
             'FROM messages WHERE peer = ? ORDER BY id',
             [peer]))
           ChatMessage(
@@ -461,8 +584,27 @@ class LocalDatabase implements ProtocolStorage {
             mediaDurationMs: row['media_duration_ms'] as int?,
             mediaLocalPath: row['media_local_path'] as String?,
             mediaExpired: (row['media_expired'] as int) == 1,
+            senderId: row['sender_id'] as String?,
           ),
       ];
+}
+
+/// A local group record (Feature D) — see LocalDatabase's group methods.
+/// `name`/`photoPath` are this device's own view; a rename/photo change
+/// by the admin arrives as a WirePayload control message that updates
+/// these same fields, not a live/synced value.
+class GroupInfo {
+  const GroupInfo({
+    required this.id,
+    required this.name,
+    required this.adminId,
+    this.photoPath,
+  });
+
+  final String id;
+  final String name;
+  final String adminId;
+  final String? photoPath;
 }
 
 /// Delivery state of an OUTGOING message (meaningless for incoming ones).
@@ -485,6 +627,7 @@ class ChatMessage {
     this.mediaDurationMs,
     this.mediaLocalPath,
     this.mediaExpired = false,
+    this.senderId,
   });
 
   final int rowId;
@@ -505,6 +648,10 @@ class ChatMessage {
   final int? mediaDurationMs;
   final String? mediaLocalPath;
   final bool mediaExpired;
+
+  /// Feature D: which group member sent this — only set for INCOMING
+  /// messages in a group chat (see LocalDatabase.saveMessage's docstring).
+  final String? senderId;
 
   bool get isMedia => mediaId != null;
 }

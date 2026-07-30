@@ -32,6 +32,15 @@ String generateUserId({Random? random}) {
       generatedUserIdLength, (_) => _idAlphabet[rng.nextInt(_idAlphabet.length)]).join();
 }
 
+/// Feature D: mints a new random group id — same shape/entropy as
+/// [generateUserId] (unguessable, same alphabet/length), deliberately
+/// sharing the id-space rather than having a distinct format: a group is
+/// just another opaque relay-routable address as far as the wire
+/// protocol and backend are concerned (see LocalDatabase.isGroup for how
+/// the app itself tells the difference — a lookup, not a naming
+/// convention baked into the id).
+String generateGroupId({Random? random}) => generateUserId(random: random);
+
 final _userIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$');
 
 /// Returns an error message, or null if [id] is a valid user id.

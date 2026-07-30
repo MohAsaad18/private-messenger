@@ -175,9 +175,20 @@ class RelayClient {
     );
   }
 
-  void sendMessage(String toUserId, String ciphertext) {
+  /// [groupId] (Feature D): an opaque routing hint for the backend's
+  /// offline-push path ONLY — see main.py's message_relay docstring. Not
+  /// needed for the live-socket path or for the recipient to decrypt
+  /// anything: the actual group id a message belongs to already lives
+  /// inside [ciphertext]'s own envelope (see SignalService.encryptGroup/
+  /// groupIdIfGroupMessage), which is what AppState reads on receipt —
+  /// this field is never consumed by [connectMessageRelay]'s callback.
+  void sendMessage(String toUserId, String ciphertext, {String? groupId}) {
     // WebSocket sinks take strings/bytes, not Maps — JSON-encode the frame.
-    _message.send(jsonEncode({'to': toUserId, 'ciphertext': ciphertext}));
+    _message.send(jsonEncode({
+      'to': toUserId,
+      'ciphertext': ciphertext,
+      if (groupId != null) 'group_id': groupId,
+    }));
   }
 
   void sendSignal(String toUserId, String type, Map<String, dynamic> payload) {

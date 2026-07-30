@@ -46,14 +46,31 @@ dependencies:
   # annotations (Feature C), and image attachments (Feature B).
   image_picker: ^1.1.2
   # Arbitrary file selection for Feature B's file-attachment type.
-  file_picker: ^8.1.4
+  # Pinned >=10.3.3 (not the 8.x this was originally added at): 8.x
+  # hardcodes compileSdk 34 in its own Android build.gradle (not derived
+  # from the app/Flutter default), which broke the release build once
+  # Feature D's `record` dependency pulled in a
+  # flutter_plugin_android_lifecycle version requiring compileSdk 36+.
+  # NOT 11.x: that major version's own Android module fails to link into
+  # this app's Gradle build (GeneratedPluginRegistrant can't find
+  # FilePickerPlugin at compile time — a real, unresolved Gradle/Kotlin
+  # toolchain issue with 11.x specifically here, not this app's code).
+  # 10.3.x keeps the old FilePicker.platform API (see chat_screen.dart).
+  file_picker: ^10.3.3
   # Compresses images to Feature B's 2MB cap before they're encrypted —
   # native platform compressor, avoids a slow pure-Dart re-encode loop.
   flutter_image_compress: ^2.3.0
   # Voice message recording (Feature B) — also exposes an amplitude
   # stream used to build the waveform display, so no separate waveform
   # package is needed.
-  record: ^5.2.0
+  # Pinned >=7.0.0: the 5.x line has a known cross-package version-skew
+  # bug (record_linux 0.7.2 doesn't fully implement
+  # record_platform_interface 1.6.0's abstract methods) that breaks the
+  # release build's kernel snapshot step even when only targeting
+  # Android — Flutter type-checks the whole federated plugin graph
+  # regardless of target platform. Fixed in the 7.x line, where all
+  # platform sub-packages moved to matching 2.1.x versions together.
+  record: ^7.1.1
   # Voice message playback (Feature B).
   audioplayers: ^6.1.0
   # AES-256-GCM for Feature B's per-file media encryption — see

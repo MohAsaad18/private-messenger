@@ -57,6 +57,7 @@ class SignalService {
   late PersistentPreKeyStore _preKeyStore;
   late PersistentSignedPreKeyStore _signedPreKeyStore;
   late PersistentIdentityKeyStore _identityStore;
+  late PersistentSenderKeyStore _senderKeyStore;
 
   bool _initialized = false;
 
@@ -86,6 +87,7 @@ class SignalService {
     _signedPreKeyStore = PersistentSignedPreKeyStore(_storage);
     _identityStore = PersistentIdentityKeyStore(
         _storage, _identityKeyPair, _registrationId);
+    _senderKeyStore = PersistentSenderKeyStore(_storage);
 
     // One-time prekeys: reload the surviving pool, or generate on first run.
     final existingIds = await _storage.preKeyIds();
@@ -217,6 +219,143 @@ class SignalService {
       throw SignalServiceException('Unknown ciphertext type: $type');
     }
     return utf8.decode(plaintext);
+  }
+
+  // --- Feature D: group messaging (Signal Protocol "Sender Keys") --------
+  //
+  // A sender key is per (groupId, sender) — see SenderKeyName. Encrypting
+  // for a group uses MY sending key; decrypting a specific member's
+  // message uses THEIR key, looked up by (groupId, thatMember). Neither
+  // the encrypted message nor the distribution message carries a groupId
+  // internally (that's a purely local lookup key), so [encryptGroup]'s
+  // envelope carries one explicitly, and [decryptGroup]'s caller must
+  // already know it out of band (see [groupIdIfGroupMessage], which reads
+  // it back out of an envelope without decrypting anything, so
+  // AppState._onIncoming can route BEFORE calling either decrypt method —
+  // this class stays the only place touching raw Signal primitives, per
+  // this file's class docstring, but the envelope's `type`/`groupId`
+  // fields are plain JSON, not crypto, so peeking at them here doesn't
+  // violate that).
+  //
+  // Group CONTROL messages (invite, key distribution, membership changes,
+  // rename, leave) are NOT sent through this section at all — they ride
+  // the existing 1:1 [encrypt]/[decrypt] path as ordinary WirePayload
+  // kinds (see wire_payload.dart), with the distribution message's bytes
+  // carried as a base64 field inside that already-encrypted plaintext.
+  // Only actual group CHAT messages use GroupCipher/get their own
+  // envelope type.
+
+  /// True if [ciphertext] (a raw relay-frame envelope string, before any
+  /// decryption) is a group chat message rather than a 1:1 one. Pure JSON
+  /// inspection, no keys touched — safe to call before deciding which
+  /// decrypt method to use. False (not true, not thrown) for anything
+  /// malformed, so callers can fall through to the existing "undecryptable
+  /// frame" handling unchanged.
+  bool isGroupMessage(String ciphertext) {
+    try {
+      final envelope = jsonDecode(ciphertext) as Map<String, dynamic>;
+      return envelope['type'] == CiphertextMessage.senderKeyType;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The groupId a [isGroupMessage]-true envelope is scoped to, or null if
+  /// it isn't one (or is malformed). Companion to [isGroupMessage] — see
+  /// its docstring for why this is safe to call pre-decryption.
+  String? groupIdIfGroupMessage(String ciphertext) {
+    if (!isGroupMessage(ciphertext)) return null;
+    try {
+      return (jsonDecode(ciphertext) as Map<String, dynamic>)['groupId'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Encrypts [plaintext] once for the whole group using MY OWN sender
+  /// key — the caller (AppState) is responsible for then sending the
+  /// resulting envelope to every OTHER member individually via the relay
+  /// (the relay has no group/multicast concept — see main.py). Requires
+  /// [createGroupSenderKey] to have been called for this group at least
+  /// once already (group creation, or after joining) — throws
+  /// [SignalServiceException] otherwise rather than silently doing
+  /// nothing, so a caller bug shows up immediately instead of as a
+  /// message that quietly never sends.
+  Future<String> encryptGroup(String groupId, String plaintext) async {
+    _requireInitialized();
+    final name = SenderKeyName(groupId, SignalProtocolAddress(userId, deviceId));
+    final cipher = GroupCipher(_senderKeyStore, name);
+    try {
+      final ciphertext =
+          await cipher.encrypt(Uint8List.fromList(utf8.encode(plaintext)));
+      return jsonEncode({
+        'type': CiphertextMessage.senderKeyType,
+        'body': base64Encode(ciphertext),
+        'groupId': groupId,
+      });
+    } on NoSessionException catch (e) {
+      throw SignalServiceException(
+          'No sender key for group $groupId — call createGroupSenderKey first: ${e.detailMessage}');
+    }
+  }
+
+  /// Decrypts a group chat message from [senderId] (a specific member,
+  /// not necessarily the group as a whole — each member has their own
+  /// sender key). [groupId] normally comes from [groupIdIfGroupMessage]
+  /// on this same envelope. Requires having already processed that
+  /// member's key distribution (see [processGroupKeyDistribution]) —
+  /// throws if not, same as an unestablished 1:1 session would.
+  Future<String> decryptGroup(
+      String groupId, String senderId, String ciphertext) async {
+    _requireInitialized();
+    final envelope = jsonDecode(ciphertext) as Map<String, dynamic>;
+    final body = base64Decode(envelope['body'] as String);
+    final name = SenderKeyName(groupId, SignalProtocolAddress(senderId, deviceId));
+    final cipher = GroupCipher(_senderKeyStore, name);
+    final plaintext = await cipher.decrypt(body);
+    return utf8.decode(plaintext);
+  }
+
+  /// Generates (first call for this group) or reuses (later calls) my own
+  /// sending key for [groupId], returning it base64-encoded to embed in a
+  /// WirePayload.groupInvite/groupKeyDistribution control message sent
+  /// 1:1 to each member — see this class's group-messaging docstring
+  /// above for why that distribution rides the existing pairwise channel
+  /// rather than anything group-encrypted itself (it can't be: nothing
+  /// can decrypt a sender key except by already having it).
+  Future<String> createGroupSenderKey(String groupId) async {
+    _requireInitialized();
+    final name = SenderKeyName(groupId, SignalProtocolAddress(userId, deviceId));
+    final wrapper = await GroupSessionBuilder(_senderKeyStore).create(name);
+    return base64Encode(wrapper.serialize());
+  }
+
+  /// Installs a received member's sender key so their future group
+  /// messages (via [decryptGroup]) can be decrypted. Idempotent-ish:
+  /// re-processing the same member's distribution just re-installs the
+  /// same (or their newly rotated) state.
+  Future<void> processGroupKeyDistribution(
+      String groupId, String senderId, String keyDistB64) async {
+    _requireInitialized();
+    final name = SenderKeyName(groupId, SignalProtocolAddress(senderId, deviceId));
+    final wrapper =
+        SenderKeyDistributionMessageWrapper.fromSerialized(base64Decode(keyDistB64));
+    await GroupSessionBuilder(_senderKeyStore).process(name, wrapper);
+  }
+
+  /// Forward secrecy on membership change: discards my current sending
+  /// key for [groupId] so the next [createGroupSenderKey] call generates
+  /// a genuinely fresh one (GroupSessionBuilder.create only generates a
+  /// new key when the stored record is empty — see that method's source)
+  /// — a member removed (or who left) keeps whatever key they already
+  /// received, but can't derive messages encrypted with a NEW one they
+  /// were never sent. Caller (AppState) is responsible for calling
+  /// [createGroupSenderKey] again immediately after and redistributing
+  /// the result to the current (post-change) member list.
+  Future<void> rotateGroupSenderKey(String groupId) async {
+    _requireInitialized();
+    final name = SenderKeyName(groupId, SignalProtocolAddress(userId, deviceId));
+    await _senderKeyStore.deleteSenderKey(name);
   }
 
   void _requireInitialized() {

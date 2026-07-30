@@ -38,7 +38,12 @@ if (hasGoogleServicesConfig) {
 
 android {
     namespace = "com.amaan.messenger"
-    compileSdk = flutter.compileSdkVersion
+    // Feature D pulled in flutter_plugin_android_lifecycle (transitively,
+    // via record/file_picker) at a version requiring compileSdk 36+ —
+    // higher than this Flutter SDK's own bundled default
+    // (flutter.compileSdkVersion), so pinned explicitly rather than
+    // relying on that default.
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

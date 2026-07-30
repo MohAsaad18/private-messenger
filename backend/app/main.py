@@ -585,7 +585,21 @@ async def media_download(
 async def message_relay(websocket: WebSocket, user_id: str):
     """Relays opaque encrypted message blobs between devices.
     The server cannot decrypt anything that passes through here —
-    it only ever sees Signal Protocol ciphertext."""
+    it only ever sees Signal Protocol ciphertext.
+
+    Feature D (group messaging): an inbound frame may carry an optional
+    `group_id` alongside `to`/`ciphertext`. It's threaded through to the
+    recipient's frame and into the offline-queue push's data payload
+    completely unexamined — same opacity treatment as `ciphertext`
+    itself. This is an OPAQUE ROUTING TOKEN ONLY (same random-token shape
+    as a user id — see mobile's validation.dart), never the group's
+    human-readable name, which this backend never learns at all: groups
+    are an entirely client-side concept (mobile/lib/storage/local_database
+    .dart's groups/group_members tables), not something this server has
+    any other model of. Without this field, a push notification for a
+    group message would tap-route to a bogus 1:1 chat with whichever
+    member happened to send it — see fcm.py's send_notification
+    docstring."""
     await websocket.accept()
     connected_devices[user_id] = websocket
     logger.info("relay connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
@@ -618,12 +632,15 @@ async def message_relay(websocket: WebSocket, user_id: str):
             data = await websocket.receive_json()
             recipient_id = data["to"]
             encrypted_blob = data["ciphertext"]  # opaque to us
+            group_id = data.get("group_id")  # opaque routing token, see docstring above
             logger.info(
-                "relay recv: frame from=%s to=%s (%d b64 chars)",
-                user_id, recipient_id, len(encrypted_blob),
+                "relay recv: frame from=%s to=%s group=%s (%d b64 chars)",
+                user_id, recipient_id, group_id, len(encrypted_blob),
             )
 
             payload = {"from": user_id, "ciphertext": encrypted_blob}
+            if group_id:
+                payload["group_id"] = group_id
             recipient_ws = connected_devices.get(recipient_id)
             logger.info(
                 "relay lookup: recipient=%s connected=%s", recipient_id, recipient_ws is not None
@@ -679,7 +696,9 @@ async def message_relay(websocket: WebSocket, user_id: str):
                 # runs at all.
                 if fcm_token_row is not None and should_send:
                     body = "from someone" if notified_count <= 1 else f"{notified_count} new messages"
-                    sent = await fcm.send_notification(fcm_token_row.fcm_token, user_id, body=body)
+                    sent = await fcm.send_notification(
+                        fcm_token_row.fcm_token, user_id, body=body, group_id=group_id
+                    )
                     logger.info(
                         "relay forward: push %s (batched_count=%d) to=%s",
                         "sent" if sent else "skipped/failed", notified_count, recipient_id,

@@ -23,6 +23,12 @@ class WirePayload {
     this.nonceB64,
     this.sizeBytes,
     this.durationMs,
+    this.groupId,
+    this.groupName,
+    this.memberIds = const [],
+    this.adminId,
+    this.memberId,
+    this.groupKeyDistB64,
   });
 
   factory WirePayload.chat(String text) =>
@@ -62,6 +68,74 @@ class WirePayload {
         durationMs: durationMs,
       );
 
+  // --- Feature D: group control messages ----------------------------------
+  // All sent 1:1 (through SignalService.encrypt, the existing pairwise
+  // Double Ratchet channel), never group-encrypted — see signal_service
+  // .dart's group-messaging docstring for why. One factory per action;
+  // AppState._onIncoming reacts to each (update local group state, and
+  // for membership changes, redistribute/rotate sender keys — see that
+  // method).
+
+  /// Admin → a new member (covers both group creation and a later add):
+  /// the full roster as of now, plus the admin's own sender-key
+  /// distribution so the new member can decrypt the admin's messages
+  /// immediately. Every OTHER existing member independently sends their
+  /// own [groupKeyDistribution] once they learn (via [groupMemberAdded])
+  /// that this member joined — Sender Keys are per-sender, one
+  /// distribution can't cover the whole group.
+  factory WirePayload.groupInvite({
+    required String groupId,
+    required String groupName,
+    required List<String> memberIds,
+    required String adminId,
+    required String groupKeyDistB64,
+  }) =>
+      WirePayload._(
+        WireKind.groupInvite,
+        groupId: groupId,
+        groupName: groupName,
+        memberIds: memberIds,
+        adminId: adminId,
+        groupKeyDistB64: groupKeyDistB64,
+      );
+
+  /// Member → member: "here's my sender key for this group." Sent to a
+  /// newly-added member by every existing member (triggered by receiving
+  /// [groupMemberAdded]), and to the whole current roster after a
+  /// [rotateGroupSenderKey]-driven forward-secrecy rotation.
+  factory WirePayload.groupKeyDistribution({
+    required String groupId,
+    required String groupKeyDistB64,
+  }) =>
+      WirePayload._(WireKind.groupKeyDistribution,
+          groupId: groupId, groupKeyDistB64: groupKeyDistB64);
+
+  /// Admin → existing members: a new member joined. Recipients add
+  /// [memberId] to their local roster and respond with their own
+  /// [groupKeyDistribution] directly to that member.
+  factory WirePayload.groupMemberAdded({
+    required String groupId,
+    required String memberId,
+  }) =>
+      WirePayload._(WireKind.groupMemberAdded, groupId: groupId, memberId: memberId);
+
+  /// Admin → remaining members: [memberId] was removed. Recipients drop
+  /// them from the roster and rotate+redistribute their own sender key
+  /// (forward secrecy — see signal_service.dart's rotateGroupSenderKey).
+  factory WirePayload.groupMemberRemoved({
+    required String groupId,
+    required String memberId,
+  }) =>
+      WirePayload._(WireKind.groupMemberRemoved, groupId: groupId, memberId: memberId);
+
+  factory WirePayload.groupRenamed({required String groupId, required String groupName}) =>
+      WirePayload._(WireKind.groupRenamed, groupId: groupId, groupName: groupName);
+
+  /// A leaving member → every remaining member (self-initiated leave —
+  /// same rotation treatment as [groupMemberRemoved]).
+  factory WirePayload.groupLeft({required String groupId}) =>
+      WirePayload._(WireKind.groupLeft, groupId: groupId);
+
   final WireKind kind;
 
   /// Chat/media: this message's id (what receipts refer back to).
@@ -83,6 +157,15 @@ class WirePayload {
   final int? sizeBytes;
   final int? durationMs;
 
+  // Group control only — see the factories above for which fields each
+  // WireKind actually uses.
+  final String? groupId;
+  final String? groupName;
+  final List<String> memberIds;
+  final String? adminId;
+  final String? memberId;
+  final String? groupKeyDistB64;
+
   String encode() => jsonEncode(switch (kind) {
         WireKind.chat => {'kind': 'chat', 'id': id, 'text': text},
         WireKind.delivered => {'kind': 'delivered', 'ids': ids},
@@ -99,6 +182,35 @@ class WirePayload {
             'size': sizeBytes,
             if (durationMs != null) 'durationMs': durationMs,
           },
+        WireKind.groupInvite => {
+            'kind': 'groupInvite',
+            'groupId': groupId,
+            'groupName': groupName,
+            'memberIds': memberIds,
+            'adminId': adminId,
+            'keyDist': groupKeyDistB64,
+          },
+        WireKind.groupKeyDistribution => {
+            'kind': 'groupKeyDistribution',
+            'groupId': groupId,
+            'keyDist': groupKeyDistB64,
+          },
+        WireKind.groupMemberAdded => {
+            'kind': 'groupMemberAdded',
+            'groupId': groupId,
+            'memberId': memberId,
+          },
+        WireKind.groupMemberRemoved => {
+            'kind': 'groupMemberRemoved',
+            'groupId': groupId,
+            'memberId': memberId,
+          },
+        WireKind.groupRenamed => {
+            'kind': 'groupRenamed',
+            'groupId': groupId,
+            'groupName': groupName,
+          },
+        WireKind.groupLeft => {'kind': 'groupLeft', 'groupId': groupId},
       });
 
   /// Decodes a decrypted plaintext. Anything that isn't a recognizable
@@ -132,6 +244,41 @@ class WirePayload {
               sizeBytes: map['size'] as int?,
               durationMs: map['durationMs'] as int?,
             );
+          case 'groupInvite':
+            return WirePayload._(
+              WireKind.groupInvite,
+              groupId: map['groupId'] as String?,
+              groupName: map['groupName'] as String?,
+              memberIds: (map['memberIds'] as List).cast<String>(),
+              adminId: map['adminId'] as String?,
+              groupKeyDistB64: map['keyDist'] as String?,
+            );
+          case 'groupKeyDistribution':
+            return WirePayload._(
+              WireKind.groupKeyDistribution,
+              groupId: map['groupId'] as String?,
+              groupKeyDistB64: map['keyDist'] as String?,
+            );
+          case 'groupMemberAdded':
+            return WirePayload._(
+              WireKind.groupMemberAdded,
+              groupId: map['groupId'] as String?,
+              memberId: map['memberId'] as String?,
+            );
+          case 'groupMemberRemoved':
+            return WirePayload._(
+              WireKind.groupMemberRemoved,
+              groupId: map['groupId'] as String?,
+              memberId: map['memberId'] as String?,
+            );
+          case 'groupRenamed':
+            return WirePayload._(
+              WireKind.groupRenamed,
+              groupId: map['groupId'] as String?,
+              groupName: map['groupName'] as String?,
+            );
+          case 'groupLeft':
+            return WirePayload._(WireKind.groupLeft, groupId: map['groupId'] as String?);
         }
       }
     } catch (_) {
@@ -141,7 +288,18 @@ class WirePayload {
   }
 }
 
-enum WireKind { chat, delivered, read, media }
+enum WireKind {
+  chat,
+  delivered,
+  read,
+  media,
+  groupInvite,
+  groupKeyDistribution,
+  groupMemberAdded,
+  groupMemberRemoved,
+  groupRenamed,
+  groupLeft,
+}
 
 const String _idAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
 

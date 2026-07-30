@@ -412,13 +412,27 @@ class AppState extends ChangeNotifier {
   Future<void> _onIncoming(String from, String ciphertext) async {
     final db = _db;
     final signal = _signal;
-    if (db == null || signal == null) return;
+    final uid = userId;
+    if (db == null || signal == null || uid == null) return;
     // Feature C blocking: the relay already forwarded this frame (it can't
     // enforce blocking — see the plan's "client-side only" decision), so
     // the only thing this device controls is never decrypting/showing/
     // acknowledging it. No receipt is sent either, so (as far as this
     // protocol can signal) the sender never learns they were blocked.
+    // Applies uniformly whether [from] sent this 1:1 or as a group member
+    // — blocking someone blocks them everywhere, not just in 1:1 chat.
     if (db.isBlocked(from)) return;
+
+    // Feature D: group chat messages are encrypted with GroupCipher, not
+    // SessionCipher, and carry their own envelope shape (see
+    // SignalService.encryptGroup) — detect and route BEFORE attempting
+    // the normal 1:1 decrypt() below, which doesn't understand that type.
+    final groupId = signal.groupIdIfGroupMessage(ciphertext);
+    if (groupId != null) {
+      await _onIncomingGroupMessage(db, signal, groupId, from, ciphertext);
+      return;
+    }
+
     try {
       final plaintext = await signal.decrypt(from, ciphertext);
       final payload = WirePayload.decode(plaintext);
@@ -466,6 +480,21 @@ class AppState extends ChangeNotifier {
               await _sendReceipt(from, WirePayload.delivered([payload.id!]));
             }
           }
+        // Feature D group control messages — all 1:1-encrypted (see
+        // wire_payload.dart's factories), each updates local group state
+        // and/or the Sender Key store. See the per-handler docstrings.
+        case WireKind.groupInvite:
+          await _handleGroupInvite(db, signal, uid, from, payload);
+        case WireKind.groupKeyDistribution:
+          await _handleGroupKeyDistribution(signal, from, payload);
+        case WireKind.groupMemberAdded:
+          await _handleGroupMemberAdded(db, signal, from, payload);
+        case WireKind.groupMemberRemoved:
+          await _handleGroupMemberRemoved(db, signal, uid, from, payload);
+        case WireKind.groupRenamed:
+          _handleGroupRenamed(db, from, payload);
+        case WireKind.groupLeft:
+          await _handleGroupLeft(db, signal, uid, from, payload);
       }
     } catch (e) {
       // Undecryptable frame — record the failure instead of crashing.
@@ -474,6 +503,155 @@ class AppState extends ChangeNotifier {
           outgoing: false, body: '[undecryptable message: $e]');
     }
     notifyListeners();
+  }
+
+  /// Feature D: an already-detected group chat message (see
+  /// [SignalService.groupIdIfGroupMessage]). Only ever carries
+  /// [WireKind.chat] inside — group control messages never ride
+  /// GroupCipher, see wire_payload.dart's docstring — so anything else
+  /// found here is ignored rather than acted on.
+  Future<void> _onIncomingGroupMessage(LocalDatabase db, SignalService signal,
+      String groupId, String from, String ciphertext) async {
+    if (!db.isGroup(groupId)) return; // unknown group — nothing useful to do
+    try {
+      final plaintext = await signal.decryptGroup(groupId, from, ciphertext);
+      final payload = WirePayload.decode(plaintext);
+      if (payload.kind != WireKind.chat) return;
+      db.saveMessage(groupId,
+          outgoing: false, body: payload.text ?? '', msgId: payload.id, senderId: from);
+      // No delivered/read receipts for group messages (deliberate v1
+      // scope decision — per-member receipt tracking in a group is a
+      // real UI+data-model expansion, not just wiring up what 1:1 already
+      // has). Still keeps the local unread badge accurate: marking
+      // read-receipt-sent locally (no wire send) when the group chat is
+      // the active one open on screen, same trigger 1:1 uses.
+      if (payload.id != null && _activeChatPeer == groupId) {
+        db.markReadReceiptsSent([payload.id!]);
+      }
+    } catch (e) {
+      db.saveMessage(groupId,
+          outgoing: false, body: '[undecryptable group message: $e]', senderId: from);
+    }
+    notifyListeners();
+  }
+
+  /// Admin → new member (or me, on group creation/being added): install
+  /// the roster, process the admin's sender key, and — critically — send
+  /// MY OWN sender key to every other member so they can decrypt what I
+  /// send. Trust note: Signal Protocol guarantees this really came from
+  /// [from], not that [from] is honestly claiming to be the admin — same
+  /// trust model as everything else in this app (no server-side
+  /// authorization exists at all, see main.py's module docstring).
+  Future<void> _handleGroupInvite(LocalDatabase db, SignalService signal,
+      String uid, String from, WirePayload payload) async {
+    final groupId = payload.groupId;
+    final keyDist = payload.groupKeyDistB64;
+    if (groupId == null || keyDist == null) return;
+    db.createGroup(groupId,
+        name: payload.groupName ?? '', adminId: payload.adminId ?? from,
+        memberIds: payload.memberIds);
+    for (final member in payload.memberIds) {
+      db.addContact(member);
+    }
+    await signal.processGroupKeyDistribution(groupId, from, keyDist);
+
+    final myDist = await signal.createGroupSenderKey(groupId);
+    for (final member in payload.memberIds.where((m) => m != uid)) {
+      await _sendGroupControl(
+          member, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: myDist));
+    }
+  }
+
+  Future<void> _handleGroupKeyDistribution(
+      SignalService signal, String from, WirePayload payload) async {
+    final groupId = payload.groupId;
+    final keyDist = payload.groupKeyDistB64;
+    if (groupId == null || keyDist == null) return;
+    await signal.processGroupKeyDistribution(groupId, from, keyDist);
+  }
+
+  /// Admin → existing member: someone new joined. Adds them locally and
+  /// sends them MY sender key directly (Sender Keys are per-sender — the
+  /// admin's own invite only covers the admin's key, not mine).
+  Future<void> _handleGroupMemberAdded(
+      LocalDatabase db, SignalService signal, String from, WirePayload payload) async {
+    final groupId = payload.groupId;
+    final memberId = payload.memberId;
+    if (groupId == null || memberId == null) return;
+    final info = db.group(groupId);
+    if (info == null || info.adminId != from) return; // only the admin can add members
+    db.addGroupMember(groupId, memberId);
+    db.addContact(memberId);
+    final myDist = await signal.createGroupSenderKey(groupId);
+    await _sendGroupControl(
+        memberId, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: myDist));
+  }
+
+  /// Admin → remaining member: someone was removed. If it was ME, the
+  /// group is gone from this device entirely. Otherwise, drop them from
+  /// the roster and rotate MY sender key (forward secrecy — see
+  /// SignalService.rotateGroupSenderKey's docstring) so they can't
+  /// decrypt anything I send from now on, even though they still have my
+  /// old key.
+  Future<void> _handleGroupMemberRemoved(LocalDatabase db, SignalService signal,
+      String uid, String from, WirePayload payload) async {
+    final groupId = payload.groupId;
+    final memberId = payload.memberId;
+    if (groupId == null || memberId == null) return;
+    final info = db.group(groupId);
+    if (info == null || info.adminId != from) return; // only the admin can remove members
+    if (memberId == uid) {
+      db.deleteGroup(groupId);
+      return;
+    }
+    db.removeGroupMember(groupId, memberId);
+    await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
+  }
+
+  void _handleGroupRenamed(LocalDatabase db, String from, WirePayload payload) {
+    final groupId = payload.groupId;
+    if (groupId == null) return;
+    final info = db.group(groupId);
+    if (info == null || info.adminId != from) return; // only the admin can rename
+    db.renameGroup(groupId, payload.groupName ?? info.name);
+  }
+
+  /// A member telling everyone else they're leaving (self-initiated, no
+  /// admin check needed — anyone can leave on their own). Same forward-
+  /// secrecy rotation as an admin-driven removal.
+  Future<void> _handleGroupLeft(LocalDatabase db, SignalService signal,
+      String uid, String from, WirePayload payload) async {
+    final groupId = payload.groupId;
+    if (groupId == null || !db.isGroup(groupId)) return;
+    db.removeGroupMember(groupId, from);
+    await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
+  }
+
+  Future<void> _rotateAndRedistributeGroupKey(
+      LocalDatabase db, SignalService signal, String uid, String groupId) async {
+    await signal.rotateGroupSenderKey(groupId);
+    final newDist = await signal.createGroupSenderKey(groupId);
+    for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
+      await _sendGroupControl(
+          member, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: newDist));
+    }
+  }
+
+  /// 1:1-encrypted send for a group control message — see wire_payload
+  /// .dart's group factories' docstrings for why these never use group
+  /// crypto. Best-effort like [_sendReceipt]: a failed control message
+  /// (e.g. the peer's prekey bundle is gone) shouldn't break the caller's
+  /// own group-state update, which has already happened locally by the
+  /// time this is called.
+  Future<void> _sendGroupControl(String peer, WirePayload payload) async {
+    final signal = _signal;
+    final relay = _relay;
+    if (signal == null || relay == null) return;
+    try {
+      relay.sendMessage(peer, await signal.encrypt(peer, payload.encode()));
+    } catch (e) {
+      debugPrint('AppState: group control send to $peer failed: $e');
+    }
   }
 
   Future<void> _sendReceipt(String peer, WirePayload receipt) async {
@@ -487,14 +665,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// ChatScreen lifecycle: while a chat is open, its incoming messages are
-  /// acknowledged as read (including anything received while it was closed).
+  /// ChatScreen/GroupChatScreen lifecycle: while a chat is open, its
+  /// incoming messages are acknowledged as read (including anything
+  /// received while it was closed). Groups (Feature D) never send an
+  /// actual read receipt (deliberate v1 scope decision — see
+  /// _onIncomingGroupMessage) — [peer] being a group just means the
+  /// local unread badge still clears, without a wire message.
   Future<void> openChat(String peer) async {
     _activeChatPeer = peer;
     final db = _db;
     if (db == null) return;
     final pending = db.pendingReadReceiptIds(peer);
-    if (pending.isNotEmpty) {
+    if (pending.isEmpty) return;
+    if (db.isGroup(peer)) {
+      db.markReadReceiptsSent(pending);
+    } else {
       await _sendReceipt(peer, WirePayload.read(pending));
       db.markReadReceiptsSent(pending);
     }
@@ -569,6 +754,169 @@ class AppState extends ChangeNotifier {
     final envelope = await signal.encrypt(peer, payload.encode());
     relay.sendMessage(peer, envelope);
     db.saveMessage(peer, outgoing: true, body: text, msgId: payload.id);
+    notifyListeners();
+  }
+
+  // --- Feature D: group messaging ------------------------------------------
+
+  List<GroupInfo> get groups => _db?.groups() ?? const [];
+  GroupInfo? groupInfo(String groupId) => _db?.group(groupId);
+  List<String> groupMembers(String groupId) => _db?.groupMembers(groupId) ?? const [];
+  bool isGroup(String id) => _db?.isGroup(id) ?? false;
+  bool isGroupAdmin(String groupId) => _db?.group(groupId)?.adminId == userId;
+
+  /// Creates a group locally, generates my own sender key, and invites
+  /// every member via 1:1-encrypted [WirePayload.groupInvite] — see that
+  /// factory's docstring for what a recipient does with it. Returns the
+  /// new group's id.
+  Future<String> createGroup(String name, List<String> memberIds) async {
+    final db = _db;
+    final signal = _signal;
+    final uid = userId;
+    if (db == null || signal == null || uid == null) {
+      throw StateError('Not connected');
+    }
+    final groupId = generateGroupId();
+    final allMembers = [uid, ...memberIds];
+    db.createGroup(groupId, name: name, adminId: uid, memberIds: allMembers);
+    final myDist = await signal.createGroupSenderKey(groupId);
+    for (final member in memberIds) {
+      await _sendGroupControl(
+          member,
+          WirePayload.groupInvite(
+            groupId: groupId,
+            groupName: name,
+            memberIds: allMembers,
+            adminId: uid,
+            groupKeyDistB64: myDist,
+          ));
+    }
+    notifyListeners();
+    return groupId;
+  }
+
+  /// Admin-only (enforced here, not just in the UI — see the plan's
+  /// "client-side only" note: there's no server to enforce this either,
+  /// so this check is best-effort against a well-behaved app, not a
+  /// security boundary against a modified client). Tells existing
+  /// members about the new one (they respond with their own key
+  /// directly — see _handleGroupMemberAdded) and invites the new member
+  /// with the current full roster + my key.
+  Future<void> addGroupMember(String groupId, String memberId) async {
+    final db = _db;
+    final signal = _signal;
+    final uid = userId;
+    if (db == null || signal == null || uid == null) {
+      throw StateError('Not connected');
+    }
+    final info = db.group(groupId);
+    if (info == null || info.adminId != uid) {
+      throw StateError('Only the group admin can add members');
+    }
+    db.addGroupMember(groupId, memberId);
+    db.addContact(memberId);
+    for (final member in db.groupMembers(groupId).where((m) => m != uid && m != memberId)) {
+      await _sendGroupControl(
+          member, WirePayload.groupMemberAdded(groupId: groupId, memberId: memberId));
+    }
+    final myDist = await signal.createGroupSenderKey(groupId);
+    await _sendGroupControl(
+        memberId,
+        WirePayload.groupInvite(
+          groupId: groupId,
+          groupName: info.name,
+          memberIds: db.groupMembers(groupId),
+          adminId: uid,
+          groupKeyDistB64: myDist,
+        ));
+    notifyListeners();
+  }
+
+  /// Admin-only. Notifies the removed member too (so their UI reflects
+  /// it — same reasoning real apps have for telling someone they were
+  /// removed), then rotates my sender key for forward secrecy — see
+  /// SignalService.rotateGroupSenderKey.
+  Future<void> removeGroupMember(String groupId, String memberId) async {
+    final db = _db;
+    final signal = _signal;
+    final uid = userId;
+    if (db == null || signal == null || uid == null) {
+      throw StateError('Not connected');
+    }
+    final info = db.group(groupId);
+    if (info == null || info.adminId != uid) {
+      throw StateError('Only the group admin can remove members');
+    }
+    db.removeGroupMember(groupId, memberId);
+    for (final peer in [...db.groupMembers(groupId).where((m) => m != uid), memberId]) {
+      await _sendGroupControl(
+          peer, WirePayload.groupMemberRemoved(groupId: groupId, memberId: memberId));
+    }
+    await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
+    notifyListeners();
+  }
+
+  Future<void> renameGroup(String groupId, String name) async {
+    final db = _db;
+    final uid = userId;
+    if (db == null || uid == null) throw StateError('Not connected');
+    final info = db.group(groupId);
+    if (info == null || info.adminId != uid) {
+      throw StateError('Only the group admin can rename the group');
+    }
+    db.renameGroup(groupId, name);
+    for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
+      await _sendGroupControl(member, WirePayload.groupRenamed(groupId: groupId, groupName: name));
+    }
+    notifyListeners();
+  }
+
+  /// Local-only, exactly like a contact photo (see setContactAnnotations)
+  /// — never transmitted to other members. Spec: "optional group avatar
+  /// (like contact photos)".
+  void setGroupPhoto(String groupId, String? photoPath) {
+    _db?.setGroupPhoto(groupId, photoPath);
+    notifyListeners();
+  }
+
+  /// Tells every other member I'm leaving (they rotate their own sender
+  /// key in response — see _handleGroupLeft), then drops the group
+  /// locally. Works even if I'm the admin — the spec has no explicit
+  /// admin-succession requirement, so an admin-less group after the
+  /// admin leaves is a known, accepted gap, not silently patched over
+  /// with an unrequested promotion mechanism.
+  Future<void> leaveGroup(String groupId) async {
+    final db = _db;
+    final uid = userId;
+    if (db == null || uid == null) throw StateError('Not connected');
+    for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
+      await _sendGroupControl(member, WirePayload.groupLeft(groupId: groupId));
+    }
+    db.deleteGroup(groupId);
+    notifyListeners();
+  }
+
+  /// Encrypts once with my group sender key and fans out the SAME
+  /// ciphertext to every other member individually — the relay has no
+  /// multicast concept (see main.py). Blocked members are skipped
+  /// outright: I don't deliver my messages to someone I've blocked, same
+  /// spirit as them not being able to reach me (Feature C).
+  Future<void> sendGroupMessage(String groupId, String text) async {
+    final db = _db;
+    final signal = _signal;
+    final relay = _relay;
+    final uid = userId;
+    if (db == null || signal == null || relay == null || uid == null) {
+      throw StateError('Not connected');
+    }
+    final recipients =
+        db.groupMembers(groupId).where((m) => m != uid && !db.isBlocked(m)).toList();
+    final payload = WirePayload.chat(text);
+    final envelope = await signal.encryptGroup(groupId, payload.encode());
+    for (final member in recipients) {
+      relay.sendMessage(member, envelope, groupId: groupId);
+    }
+    db.saveMessage(groupId, outgoing: true, body: text, msgId: payload.id);
     notifyListeners();
   }
 

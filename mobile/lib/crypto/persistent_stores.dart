@@ -165,3 +165,39 @@ class PersistentIdentityKeyStore extends IdentityKeyStore {
     return false;
   }
 }
+
+/// Feature D: Signal Protocol "Sender Key" group state, persisted the same
+/// way every other store in this file is — see ProtocolStorage's
+/// getSenderKey/putSenderKey/deleteSenderKey docstring. Keyed by
+/// [SenderKeyName.serialize()], which already encodes (groupId, sender,
+/// deviceId) as one string — no need for a composite key here the way
+/// sessions/prekeys use one, since libsignal_protocol_dart made
+/// SenderKeyName itself serialize to a single string.
+class PersistentSenderKeyStore extends SenderKeyStore {
+  PersistentSenderKeyStore(this._storage);
+
+  final ProtocolStorage _storage;
+
+  @override
+  Future<SenderKeyRecord> loadSenderKey(SenderKeyName senderKeyName) async {
+    final bytes = await _storage.getSenderKey(senderKeyName.serialize());
+    return bytes == null
+        ? SenderKeyRecord()
+        : SenderKeyRecord.fromSerialized(bytes);
+  }
+
+  @override
+  Future<void> storeSenderKey(
+          SenderKeyName senderKeyName, SenderKeyRecord record) =>
+      _storage.putSenderKey(senderKeyName.serialize(), record.serialize());
+
+  /// Not part of the abstract SenderKeyStore contract (libsignal's own
+  /// interface has no "forget this key" method — real Signal clients
+  /// don't need it since sender keys aren't normally deleted). Used by
+  /// SignalService.rotateGroupSenderKey to force GroupSessionBuilder
+  /// .create() to generate a genuinely fresh key after a membership
+  /// change, rather than reusing the old (now-compromised-to-a-removed-
+  /// member) one — see that method's docstring.
+  Future<void> deleteSenderKey(SenderKeyName senderKeyName) =>
+      _storage.deleteSenderKey(senderKeyName.serialize());
+}

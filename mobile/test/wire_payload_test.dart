@@ -78,6 +78,64 @@ void main() {
     });
   });
 
+  group('WirePayload Feature D group control messages', () {
+    test('groupInvite round-trips all fields', () {
+      final p = WirePayload.groupInvite(
+        groupId: 'g1',
+        groupName: 'Family',
+        memberIds: ['alice', 'bob', 'carol'],
+        adminId: 'alice',
+        groupKeyDistB64: 'ZGlzdA==',
+      );
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupInvite);
+      expect(decoded.groupId, 'g1');
+      expect(decoded.groupName, 'Family');
+      expect(decoded.memberIds, ['alice', 'bob', 'carol']);
+      expect(decoded.adminId, 'alice');
+      expect(decoded.groupKeyDistB64, 'ZGlzdA==');
+    });
+
+    test('groupKeyDistribution round-trips', () {
+      final p = WirePayload.groupKeyDistribution(groupId: 'g1', groupKeyDistB64: 'a2V5');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupKeyDistribution);
+      expect(decoded.groupId, 'g1');
+      expect(decoded.groupKeyDistB64, 'a2V5');
+    });
+
+    test('groupMemberAdded round-trips', () {
+      final p = WirePayload.groupMemberAdded(groupId: 'g1', memberId: 'dave');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupMemberAdded);
+      expect(decoded.groupId, 'g1');
+      expect(decoded.memberId, 'dave');
+    });
+
+    test('groupMemberRemoved round-trips', () {
+      final p = WirePayload.groupMemberRemoved(groupId: 'g1', memberId: 'bob');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupMemberRemoved);
+      expect(decoded.groupId, 'g1');
+      expect(decoded.memberId, 'bob');
+    });
+
+    test('groupRenamed round-trips', () {
+      final p = WirePayload.groupRenamed(groupId: 'g1', groupName: 'New Name');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupRenamed);
+      expect(decoded.groupId, 'g1');
+      expect(decoded.groupName, 'New Name');
+    });
+
+    test('groupLeft round-trips', () {
+      final p = WirePayload.groupLeft(groupId: 'g1');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.groupLeft);
+      expect(decoded.groupId, 'g1');
+    });
+  });
+
   group('WirePayload legacy/malformed input', () {
     test('bare plaintext (pre-receipt client) decodes as an idless chat', () {
       final decoded = WirePayload.decode('just some old-format text');

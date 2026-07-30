@@ -25,6 +25,16 @@ abstract class ProtocolStorage {
 
   Future<Uint8List?> getTrustedIdentity(String name, int deviceId);
   Future<void> putTrustedIdentity(String name, int deviceId, Uint8List key);
+
+  /// Feature D: Signal Protocol "Sender Key" group state. [key] is a
+  /// `SenderKeyName.serialize()` string (`"$groupId::$sender::$deviceId"`)
+  /// — opaque here, same treatment as every other record in this
+  /// interface. See PersistentSenderKeyStore (persistent_stores.dart) for
+  /// how it plugs into libsignal_protocol_dart's GroupCipher/
+  /// GroupSessionBuilder.
+  Future<Uint8List?> getSenderKey(String key);
+  Future<void> putSenderKey(String key, Uint8List record);
+  Future<void> deleteSenderKey(String key);
 }
 
 /// Pure-Dart implementation for tests. Sharing one instance across two
@@ -34,6 +44,7 @@ class MemoryProtocolStorage implements ProtocolStorage {
   final _preKeys = <int, Uint8List>{};
   final _signedPreKeys = <int, Uint8List>{};
   final _identities = <(String, int), Uint8List>{};
+  final _senderKeys = <String, Uint8List>{};
 
   @override
   Future<Uint8List?> getSession(String name, int deviceId) async =>
@@ -92,4 +103,14 @@ class MemoryProtocolStorage implements ProtocolStorage {
   Future<void> putTrustedIdentity(
           String name, int deviceId, Uint8List key) async =>
       _identities[(name, deviceId)] = key;
+
+  @override
+  Future<Uint8List?> getSenderKey(String key) async => _senderKeys[key];
+
+  @override
+  Future<void> putSenderKey(String key, Uint8List record) async =>
+      _senderKeys[key] = record;
+
+  @override
+  Future<void> deleteSenderKey(String key) async => _senderKeys.remove(key);
 }

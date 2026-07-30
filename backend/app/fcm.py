@@ -111,7 +111,8 @@ def _get_app():
 
 
 async def send_notification(
-    recipient_fcm_token: str, sender_id: str, body: str = "from someone"
+    recipient_fcm_token: str, sender_id: str, body: str = "from someone",
+    group_id: str | None = None,
 ) -> bool:
     """Sends a generic "you have a new message" push to a queued-offline
     recipient — see main.py's message_relay (the only caller in normal
@@ -120,7 +121,20 @@ async def send_notification(
     defaults to the plain single-message text but message_relay passes a
     batched "N new messages" summary when applicable — see its
     NOTIFICATION_BATCH_WINDOW logic. Still always generic: never the
-    actual message content.
+    actual message content — and never the real group name for a group
+    message either (Feature D: group names are never sent to this server
+    at all, see main.py's message_relay docstring on the `group_id` field
+    it threads through here).
+
+    [group_id] (Feature D): when the message this push is about was a
+    group message, the mobile app's tap-to-open routing needs the GROUP
+    id, not the individual sender's id, or it would open a bogus 1:1 chat
+    with whichever member happened to trigger the push. Reuses the
+    existing `data.peer` field for this rather than adding a new one —
+    group ids and user ids share the same opaque token shape/space by
+    design (see mobile's validation.dart), and AppState.handleNotification
+    Tap already resolves whichever kind of id it's handed by checking
+    LocalDatabase.isGroup, so no mobile-side change was needed for this.
 
     Returns True if the push was actually sent, False if skipped
     (Firebase unconfigured) or failed (bad token, Firebase error,
@@ -143,7 +157,7 @@ async def send_notification(
         return False
     message = messaging.Message(
         notification=messaging.Notification(title="New message", body=body),
-        data={"peer": sender_id},
+        data={"peer": group_id or sender_id},
         # "normal" (not "high") priority for messages — battery/bandwidth
         # friendly, matches this app's low-urgency chat notifications.
         # There's no equivalent "high priority" call-notification path

@@ -10,6 +10,8 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../validation.dart';
 import 'chat_screen.dart';
+import 'create_group_screen.dart';
+import 'group_chat_screen.dart';
 import 'profile_screen.dart';
 import 'settings_screen.dart';
 
@@ -53,6 +55,10 @@ class _ContactsScreenState extends State<ContactsScreen> {
 
   void _openChat(String peer) => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => ChatScreen(peer: peer)),
+      );
+
+  void _openGroupChat(String groupId) => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => GroupChatScreen(groupId: groupId)),
       );
 
   /// Prompts for a name on an unnamed contact — the "or prompt the user
@@ -104,6 +110,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final contacts = state.contacts;
+    final groups = state.groups;
     final c = context.colors;
     final loc = AppLocalizations.of(context)!;
 
@@ -111,6 +118,13 @@ class _ContactsScreenState extends State<ContactsScreen> {
       appBar: AppBar(
         title: Text(loc.contactsTitle),
         actions: [
+          IconButton(
+            tooltip: loc.groupsNewGroupTooltip,
+            icon: const Icon(Icons.group_add_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CreateGroupScreen()),
+            ),
+          ),
           IconButton(
             tooltip: loc.profileTitle,
             icon: const Icon(Icons.account_circle_outlined),
@@ -172,15 +186,76 @@ class _ContactsScreenState extends State<ContactsScreen> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: contacts.isEmpty
+            child: contacts.isEmpty && groups.isEmpty
                 ? Center(
                     child: Text(loc.contactsEmpty,
                         style: TextStyle(color: c.textMuted)))
-                : ListView.builder(
+                : ListView(
                     padding: const EdgeInsets.symmetric(vertical: 4),
-                    itemCount: contacts.length,
-                    itemBuilder: (context, i) {
-                      final peer = contacts[i];
+                    children: [
+                      if (groups.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                          child: Text(loc.groupsSectionTitle,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(color: c.textMuted)),
+                        ),
+                        for (final group in groups)
+                          ListTile(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            leading: Container(
+                              width: 46,
+                              height: 46,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: c.surfaceAlt,
+                                borderRadius: BorderRadius.circular(14),
+                                image: group.photoPath == null
+                                    ? null
+                                    : DecorationImage(
+                                        image: FileImage(File(group.photoPath!)),
+                                        fit: BoxFit.cover),
+                              ),
+                              child: group.photoPath != null
+                                  ? null
+                                  : Icon(Icons.groups_outlined, color: c.primary),
+                            ),
+                            title: Text(group.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: () {
+                              final msgs = state.messagesWith(group.id);
+                              return msgs.isEmpty
+                                  ? null
+                                  : Text(msgs.last.body,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: c.textMuted));
+                            }(),
+                            trailing: () {
+                              final unread = state.unreadCount(group.id);
+                              return unread > 0
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: c.maroon,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '$unread',
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    )
+                                  : null;
+                            }(),
+                            onTap: () => _openGroupChat(group.id),
+                          ),
+                        const Divider(height: 1),
+                      ],
+                      for (final peer in contacts) Builder(builder: (context) {
                       final name = state.displayNameFor(peer);
                       final msgs = state.messagesWith(peer);
                       final unread = state.unreadCount(peer);
@@ -283,7 +358,8 @@ class _ContactsScreenState extends State<ContactsScreen> {
                         ),
                         onTap: () => _openChat(peer),
                       );
-                    },
+                    }),
+                    ],
                   ),
           ),
         ],
