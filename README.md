@@ -683,17 +683,36 @@ opens the right chat.
 
 **3. Railway environment variable**
 
-On the backend service → Variables, add:
+Use the **base64-encoded** form, not the raw JSON — Railway's variable
+editor was observed silently mangling/emptying large multi-line JSON
+values pasted directly. Base64 output is a single line of only
+`[A-Za-z0-9+/=]`, so there's nothing left for that editor to corrupt.
+
+Generate it locally (PowerShell, from the downloaded service-account
+JSON file):
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("path\to\service-account.json")) | Set-Clipboard
+```
+
+or (bash/macOS/Linux):
+
+```bash
+base64 -w0 path/to/service-account.json | pbcopy   # or | xclip, or redirect to a file
+```
+
+Then on the backend service → Variables, add:
 
 ```
-FIREBASE_SERVICE_ACCOUNT_JSON = <the entire service-account JSON file's content>
+FIREBASE_SERVICE_ACCOUNT_JSON_B64 = <the base64 string from above>
 ```
 
-Paste the raw file content as-is (it's valid JSON, starts with `{"type":
-"service_account", ...}` and includes a multi-line `private_key` field
-with embedded `\n`s) — Railway's variable editor handles multi-line
-values fine, and `fcm.py` parses it directly with `json.loads`. No
-escaping or reformatting needed.
+`fcm.py`'s `_get_app()` checks `FIREBASE_SERVICE_ACCOUNT_JSON_B64` first,
+base64-decodes it, then `json.loads`s the result. The old raw
+`FIREBASE_SERVICE_ACCOUNT_JSON` variable (unencoded JSON) still works as
+a fallback and remains the simplest option for **local dev**, where
+there's no variable-UI mangling risk since `infra/.env`/`backend/.env`
+are read directly from disk, not pasted through a web textarea.
 
 **4. Everything else**
 

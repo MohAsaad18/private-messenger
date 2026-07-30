@@ -29,3 +29,8 @@ backend/firebase-service-account*.json
 # "where Firebase config goes" but must never hold the actual service
 # account secret, only the safe google-services.json above.
 **/*firebase-adminsdk*.json
+# Base64-encoded form of the same credential, generated locally so you
+# can paste it into Railway's FIREBASE_SERVICE_ACCOUNT_JSON_B64 variable
+# without it ever passing through chat — see fcm.py's _get_app() for why
+# base64 is the Railway-recommended form. Same secret, same rules.
+backend/firebase_credential_base64.txt

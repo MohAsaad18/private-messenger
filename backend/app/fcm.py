@@ -16,6 +16,7 @@ title/body), used purely so the app can route a notification tap to the
 right chat without the visible notification text ever naming anyone.
 """
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -36,14 +37,25 @@ _init_attempted = False
 
 
 def _get_app():
-    """Lazily initializes the Firebase Admin SDK from
-    FIREBASE_SERVICE_ACCOUNT_JSON — the service account key's JSON
-    *content* as a single env var string, not a file path (see README's
-    Feature A section for exactly what to paste into Railway). Returns
-    None, never raises, if the env var is missing or malformed, so
-    send_notification can just skip sending rather than crash the caller.
-    Only ever attempts init once per process — a bad/missing config
-    doesn't get retried on every message.
+    """Lazily initializes the Firebase Admin SDK from the service
+    account key's JSON content, read from either of two env vars (in
+    this priority order):
+
+    1. FIREBASE_SERVICE_ACCOUNT_JSON_B64 — the JSON, base64-encoded.
+       This is the recommended var for Railway: Railway's variable UI
+       was observed mangling/emptying the raw multiline JSON (quotes
+       and newlines don't survive its textarea reliably), and base64
+       output is a single line of only [A-Za-z0-9+/=] — nothing left
+       for that UI to mangle. See README's Feature A section for the
+       exact `base64` command to produce this value.
+    2. FIREBASE_SERVICE_ACCOUNT_JSON — the raw JSON string, unencoded.
+       Kept for local dev (backend/.env), where there's no variable-UI
+       mangling risk since the file is read directly.
+
+    Returns None, never raises, if neither var is set or the value is
+    malformed, so send_notification can just skip sending rather than
+    crash the caller. Only ever attempts init once per process — a
+    bad/missing config doesn't get retried on every message.
 
     TODO(diagnostic, remove once "unset/invalid" is confirmed fixed): the
     print()s below are deliberately in addition to the existing logger
@@ -60,13 +72,26 @@ def _get_app():
     if _app is not None or _init_attempted:
         return _app
     _init_attempted = True
-    raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
-    if not raw:
-        print("DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON is NOT SET "
-              "in this process's environment")
-        return None
-    print(f"DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON length={len(raw)}, "
-          f"first 100 chars: {raw[:100]!r}")
+
+    b64 = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON_B64")
+    if b64:
+        try:
+            raw = base64.b64decode(b64).decode("utf-8")
+        except Exception as e:
+            print(f"DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON_B64 "
+                  f"base64-decode failed: {type(e).__name__}: {e}")
+            logger.warning("Firebase Admin SDK init failed (bad base64), push notifications disabled: %s", e)
+            return None
+        print(f"DEBUG: fcm._get_app(): decoded FIREBASE_SERVICE_ACCOUNT_JSON_B64, "
+              f"length={len(raw)}, first 100 chars: {raw[:100]!r}")
+    else:
+        raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+        if not raw:
+            print("DEBUG: fcm._get_app(): neither FIREBASE_SERVICE_ACCOUNT_JSON_B64 nor "
+                  "FIREBASE_SERVICE_ACCOUNT_JSON is set in this process's environment")
+            return None
+        print(f"DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON length={len(raw)}, "
+              f"first 100 chars: {raw[:100]!r}")
     try:
         parsed = json.loads(raw)
         print(f"DEBUG: fcm._get_app(): JSON parses OK, keys={list(parsed.keys())}")

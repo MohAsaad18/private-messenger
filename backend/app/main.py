@@ -12,6 +12,7 @@ FIREBASE_SERVICE_ACCOUNT_JSON, PORT (read by the start command, see
 Procfile/railway.toml, not this file). See README's "Production
 deployment" and "Feature A" sections for the full guides.
 """
+import base64
 import json
 import logging
 import os
@@ -72,18 +73,34 @@ def _load_from_infra_env(*keys: str) -> None:
             os.environ[key] = value.strip()
 
 
-_load_from_infra_env("METERED_API_KEY", "METERED_DOMAIN", "FIREBASE_SERVICE_ACCOUNT_JSON")
+_load_from_infra_env(
+    "METERED_API_KEY", "METERED_DOMAIN",
+    "FIREBASE_SERVICE_ACCOUNT_JSON_B64", "FIREBASE_SERVICE_ACCOUNT_JSON",
+)
 
 # TODO(diagnostic, remove once "FIREBASE_SERVICE_ACCOUNT_JSON shows as
 # unset/invalid" is confirmed fixed): inspects the raw env var directly,
 # independent of fcm.py's own init path — this never touches
-# firebase_admin itself (just os.getenv + json.loads), so it can't
-# conflict with or duplicate fcm._get_app()'s actual initialize_app()
-# call. Runs once at process startup (every Railway deploy/restart), not
-# gated behind a message ever being sent, so this is visible immediately
-# in `railway logs` without needing to trigger an offline delivery first.
+# firebase_admin itself (just os.getenv + json.loads/base64), so it
+# can't conflict with or duplicate fcm._get_app()'s actual
+# initialize_app() call. Runs once at process startup (every Railway
+# deploy/restart), not gated behind a message ever being sent, so this
+# is visible immediately in `railway logs` without needing to trigger an
+# offline delivery first. Checks _B64 first, same priority as fcm.py —
+# see that module's _get_app() docstring for why _B64 is preferred on
+# Railway (its variable UI was observed mangling raw multiline JSON).
+_firebase_b64_str = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON_B64")
 _firebase_json_str = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON")
-if _firebase_json_str:
+if _firebase_b64_str:
+    print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON_B64 length: {len(_firebase_b64_str)}")
+    try:
+        _decoded_firebase_json = base64.b64decode(_firebase_b64_str).decode("utf-8")
+        print(f"DEBUG: base64-decodes OK, decoded length: {len(_decoded_firebase_json)}")
+        _parsed_firebase_json = json.loads(_decoded_firebase_json)
+        print(f"DEBUG: JSON parses successfully, has keys: {list(_parsed_firebase_json.keys())}")
+    except Exception as e:
+        print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON_B64 decode/parse failed: {type(e).__name__}: {e}")
+elif _firebase_json_str:
     print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON length: {len(_firebase_json_str)}")
     print(f"DEBUG: First 100 chars: {_firebase_json_str[:100]!r}")
     try:
@@ -92,7 +109,7 @@ if _firebase_json_str:
     except json.JSONDecodeError as e:
         print(f"DEBUG: JSON parse failed: {e}")
 else:
-    print("DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON is NOT SET")
+    print("DEBUG: neither FIREBASE_SERVICE_ACCOUNT_JSON_B64 nor FIREBASE_SERVICE_ACCOUNT_JSON is set")
 
 
 @asynccontextmanager
