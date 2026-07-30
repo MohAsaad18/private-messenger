@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict
 
@@ -96,6 +97,15 @@ register_limiter = RedisRateLimiter("register", max_requests=30)
 bundle_limiter = RedisRateLimiter("bundle", max_requests=30)
 turn_limiter = RedisRateLimiter("turn", max_requests=30)
 fcm_limiter = RedisRateLimiter("fcm", max_requests=30)
+# Debug-only endpoint (see /test_notification) — rate limited the same as
+# everything else since it's reachable by anyone who knows a user_id, not
+# just its owner.
+test_notification_limiter = RedisRateLimiter("test_notification", max_requests=30)
+
+# Notification batching/throttling (see message_relay's offline-queue
+# branch): at most one push per recipient per window, summarizing however
+# many messages queued up during it.
+NOTIFICATION_BATCH_WINDOW = timedelta(minutes=5)
 
 
 def _client_ip(request: Request) -> str:
@@ -132,6 +142,10 @@ class PrekeyBundle(BaseModel):
 class FcmTokenIn(BaseModel):
     user_id: str
     fcm_token: str
+
+
+class TestNotificationIn(BaseModel):
+    user_id: str
 
 
 @app.get("/health")
@@ -268,16 +282,70 @@ async def register_fcm_token(
     token so a push can reach it while offline — see fcm.py's
     send_notification and message_relay's offline-queue branch below.
     Same upsert shape as /register_keys: re-registering overwrites the
-    stored token, since each user has exactly one (single-device app)."""
+    stored token, since each user has exactly one (single-device app).
+
+    Note: this endpoint never touches Firebase at all — it only writes
+    to Postgres — so there's no FIREBASE_SERVICE_ACCOUNT_JSON-unset case
+    to handle here; registration always succeeds regardless of whether
+    Firebase is configured. (fcm.py's send_notification is where an
+    unconfigured Firebase actually matters, and that already logs a
+    warning and returns False rather than raising — see that module.)
+    """
     if not await fcm_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
 
+    logger.info(
+        "register_fcm_token: received user_id=%s token_len=%d",
+        body.user_id, len(body.fcm_token),
+    )
     fields = dict(fcm_token=body.fcm_token, updated_at=func.now())
     stmt = pg_insert(FcmToken).values(user_id=body.user_id, **fields)
     stmt = stmt.on_conflict_do_update(index_elements=[FcmToken.user_id], set_=fields)
     await session.execute(stmt)
     await session.commit()
-    return {"status": "registered"}
+    logger.info("register_fcm_token: saved for user_id=%s", body.user_id)
+    return {"status": "registered", "user_id": body.user_id, "token_length": len(body.fcm_token)}
+
+
+@app.post("/test_notification")
+async def test_notification(
+    body: TestNotificationIn, request: Request, session: AsyncSession = Depends(get_session)
+):
+    """Manual diagnostic: send a real push straight to [user_id]'s
+    registered token, bypassing the offline-queue/throttling machinery
+    entirely, to answer "is Firebase itself actually working" independent
+    of whether a real message ever gets queued. See README/chat for the
+    exact curl command.
+
+    Debug tooling, not a production feature — still rate limited (see
+    test_notification_limiter) since it's reachable by anyone who knows a
+    user_id, not just its owner, and repeatedly hitting it would spam
+    that user's phone with test pushes."""
+    if not await test_notification_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    token_row = await session.get(FcmToken, body.user_id)
+    if token_row is None:
+        logger.info("test_notification: no fcm_tokens row for user_id=%s", body.user_id)
+        return {
+            "sent": False,
+            "reason": "no FCM token registered for this user_id — has the app "
+                      "called /register_fcm_token yet? (see PushNotificationService "
+                      "logs on the device, prefixed 'FCM:')",
+        }
+
+    sent = await fcm.send_notification(
+        token_row.fcm_token, sender_id="test_notification", body="Test notification from backend"
+    )
+    logger.info("test_notification: user_id=%s sent=%s", body.user_id, sent)
+    return {
+        "sent": sent,
+        "reason": "delivered to Firebase" if sent else (
+            "Firebase not configured (FIREBASE_SERVICE_ACCOUNT_JSON unset/invalid) "
+            "or Firebase rejected the send (e.g. stale/invalid token) — see "
+            "railway logs for the exact fcm.py warning"
+        ),
+    }
 
 
 @app.websocket("/ws/relay/{user_id}")
@@ -331,19 +399,63 @@ async def message_relay(websocket: WebSocket, user_id: str):
                 await recipient_ws.send_json(payload)
                 logger.info("relay forward: delivered from=%s to=%s (live socket)", user_id, recipient_id)
             else:
+                # NOTE on read receipts: WireKind.delivered/read receipts ride
+                # this exact same path (they're just another opaque ciphertext
+                # blob relayed via /ws/relay — see wire_payload.dart on the
+                # mobile side), and the server cannot tell a receipt apart
+                # from an actual chat message. That's not a bug, it's the same
+                # "the server never sees plaintext or receipt state" guarantee
+                # SECURITY.md documents — decrypting the envelope just to
+                # classify it would break that guarantee. Consequence: a
+                # receipt arriving for an offline recipient can trigger a
+                # "New message" push about something that isn't a new message
+                # at all (e.g. Alice goes offline, Bob reads her message and
+                # sends a "read" receipt back — Alice gets a push). The
+                # batching/throttling below caps how ANNOYING that gets (at
+                # most one push per NOTIFICATION_BATCH_WINDOW regardless of
+                # how many frames — receipts or messages — arrive), but
+                # cannot eliminate the false positive itself without either
+                # this same decrypt-to-classify privacy trade-off, or a new
+                # unencrypted "kind" hint traveling alongside the ciphertext
+                # (a real, deliberate metadata trade-off — flagged, not
+                # silently added; ask if you want that instead).
+                now = datetime.now(timezone.utc)
+                should_send = False
+                notified_count = 0
                 async with async_session() as session:
                     session.add(
                         OfflineMessage(recipient_id=recipient_id, payload=json.dumps(payload))
                     )
                     await session.commit()
                     fcm_token_row = await session.get(FcmToken, recipient_id)
+                    if fcm_token_row is not None:
+                        fcm_token_row.pending_notifications = (
+                            (fcm_token_row.pending_notifications or 0) + 1
+                        )
+                        last = fcm_token_row.last_notified_at
+                        should_send = last is None or (now - last) > NOTIFICATION_BATCH_WINDOW
+                        if should_send:
+                            notified_count = fcm_token_row.pending_notifications
+                            fcm_token_row.pending_notifications = 0
+                            fcm_token_row.last_notified_at = now
+                        await session.commit()
                 logger.info("relay forward: queued from=%s to=%s (recipient offline)", user_id, recipient_id)
                 # Push notification (Feature A) — best-effort, see fcm.py.
                 # The message is already safely queued above regardless of
                 # whether this succeeds, has a token to send to, or even
                 # runs at all.
-                if fcm_token_row is not None:
-                    await fcm.send_notification(fcm_token_row.fcm_token, user_id)
+                if fcm_token_row is not None and should_send:
+                    body = "from someone" if notified_count <= 1 else f"{notified_count} new messages"
+                    sent = await fcm.send_notification(fcm_token_row.fcm_token, user_id, body=body)
+                    logger.info(
+                        "relay forward: push %s (batched_count=%d) to=%s",
+                        "sent" if sent else "skipped/failed", notified_count, recipient_id,
+                    )
+                elif fcm_token_row is not None:
+                    logger.info(
+                        "relay forward: push suppressed (within batch window) to=%s (pending=%d)",
+                        recipient_id, fcm_token_row.pending_notifications,
+                    )
     except WebSocketDisconnect:
         # Only evict if THIS socket is still the one on file: if the same
         # user_id reconnected (e.g. app restart) before this stale

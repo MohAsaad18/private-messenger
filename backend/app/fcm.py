@@ -60,13 +60,24 @@ def _get_app():
     return _app
 
 
-async def send_notification(recipient_fcm_token: str, sender_id: str) -> None:
+async def send_notification(
+    recipient_fcm_token: str, sender_id: str, body: str = "from someone"
+) -> bool:
     """Sends a generic "you have a new message" push to a queued-offline
-    recipient — see main.py's message_relay (the only caller) and this
-    module's docstring for the privacy contract. Never raises: by the time
-    this is called the message is already safely queued in Postgres, so a
-    Firebase outage or a stale/invalid token must never be allowed to look
-    like a delivery failure to the caller.
+    recipient — see main.py's message_relay (the only caller in normal
+    operation; /test_notification also calls this directly for manual
+    testing) and this module's docstring for the privacy contract. [body]
+    defaults to the plain single-message text but message_relay passes a
+    batched "N new messages" summary when applicable — see its
+    NOTIFICATION_BATCH_WINDOW logic. Still always generic: never the
+    actual message content.
+
+    Returns True if the push was actually sent, False if skipped
+    (Firebase unconfigured) or failed (bad token, Firebase error,
+    timeout) — message_relay ignores this return value (the message is
+    already safely queued in Postgres regardless, so a Firebase outage or
+    a stale token must never look like a delivery failure), but
+    /test_notification uses it to report success/failure precisely.
 
     firebase_admin's Python SDK is synchronous (no native asyncio
     support) — messaging.send() performs a blocking HTTP call under the
@@ -77,15 +88,28 @@ async def send_notification(recipient_fcm_token: str, sender_id: str) -> None:
     """
     app = _get_app()
     if app is None:
-        return
+        logger.warning("send_notification: Firebase not configured (no "
+                        "FIREBASE_SERVICE_ACCOUNT_JSON), skipping")
+        return False
     message = messaging.Message(
-        notification=messaging.Notification(title="New message", body="from someone"),
+        notification=messaging.Notification(title="New message", body=body),
         data={"peer": sender_id},
+        # "normal" (not "high") priority for messages — battery/bandwidth
+        # friendly, matches this app's low-urgency chat notifications.
+        # There's no equivalent "high priority" call-notification path
+        # yet: an offline recipient's incoming call is currently just
+        # dropped (see call_signaling's docstring), not queued or pushed —
+        # that would be a separate feature, not something this priority
+        # setting has anywhere to apply to today.
+        android=messaging.AndroidConfig(priority="normal"),
         token=recipient_fcm_token,
     )
     try:
-        await asyncio.wait_for(
+        message_id = await asyncio.wait_for(
             asyncio.to_thread(messaging.send, message, app=app), timeout=5
         )
+        logger.info("send_notification: sent (id=%s) for sender=%s", message_id, sender_id)
+        return True
     except Exception as e:
         logger.warning("FCM send failed (recipient stays queued regardless): %s", e)
+        return False

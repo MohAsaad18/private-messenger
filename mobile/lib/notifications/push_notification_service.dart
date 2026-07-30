@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 /// Registered via FirebaseMessaging.onBackgroundMessage in main() — must
@@ -84,14 +85,20 @@ class PushNotificationService {
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
       if (initialMessage != null) _handleRemoteTap(initialMessage);
 
-      FirebaseMessaging.instance.onTokenRefresh
-          .listen((token) => onToken?.call(token));
+      FirebaseMessaging.instance.onTokenRefresh.listen((token) {
+        debugPrint('FCM: token refreshed (${token.length} chars)');
+        onToken?.call(token);
+      });
 
       _initialized = true;
-    } catch (_) {
+      debugPrint('FCM: PushNotificationService.initialize() succeeded');
+    } catch (e, st) {
       // Firebase not configured (no google-services.json yet) or the
       // platform channel is unavailable (e.g. a test host) — no push
-      // notifications, nothing else about the app is affected.
+      // notifications, nothing else about the app is affected. Logged,
+      // not silent, so "why aren't notifications working" is diagnosable
+      // from `adb logcat` instead of a guessing game.
+      debugPrint('FCM: initialize() failed, push notifications disabled: $e\n$st');
     }
   }
 
@@ -103,17 +110,26 @@ class PushNotificationService {
   Future<String?> requestPermissionAndGetToken() async {
     try {
       final settings = await FirebaseMessaging.instance.requestPermission();
+      debugPrint('FCM: requestPermission() -> ${settings.authorizationStatus}');
       if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        debugPrint('FCM: permission denied, not fetching a token');
         return null;
       }
-      return await FirebaseMessaging.instance.getToken();
-    } catch (_) {
+      final token = await FirebaseMessaging.instance.getToken();
+      debugPrint(token == null
+          ? 'FCM: getToken() returned null'
+          : 'FCM: getToken() succeeded (${token.length} chars)');
+      return token;
+    } catch (e, st) {
+      debugPrint('FCM: requestPermissionAndGetToken() failed: $e\n$st');
       return null;
     }
   }
 
   void _showForegroundNotification(RemoteMessage message) {
     final notification = message.notification;
+    debugPrint('FCM: onMessage (foreground) received, '
+        'hasNotification=${notification != null}, data=${message.data}');
     if (notification == null) return;
     unawaited(_local.show(
       message.hashCode,
@@ -134,6 +150,7 @@ class PushNotificationService {
 
   void _handleRemoteTap(RemoteMessage message) {
     final peer = message.data['peer'];
+    debugPrint('FCM: notification tapped, data=${message.data}');
     if (peer is String && peer.isNotEmpty) onNotificationTap?.call(peer);
   }
 }

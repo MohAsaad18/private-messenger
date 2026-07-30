@@ -35,12 +35,16 @@ Future<void> main() async {
     // Feature A (push notifications): no google-services.json yet means
     // this throws — the app must still launch and work fully without
     // push notifications until Firebase console setup is done (see
-    // README's Feature A section), never fail to start over it.
+    // README's Feature A section), never fail to start over it. Logged
+    // either way so "are notifications even trying to work" is visible
+    // in `adb logcat` instead of a silent guess.
     await Firebase.initializeApp();
+    debugPrint('FCM: Firebase.initializeApp() succeeded');
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     await pushService.initialize();
-  } catch (_) {
-    // Same reasoning as above.
+  } catch (e, st) {
+    debugPrint('FCM: Firebase.initializeApp() failed, push notifications '
+        'disabled for this run: $e\n$st');
   }
 
   final themeModeController = ThemeModeController(secureStore)..load();

@@ -209,10 +209,20 @@ class AppState extends ChangeNotifier {
       // there's a reason to (never before Connect — see main.dart/README).
       // Every step here is best-effort: no Firebase configured yet, no
       // permission granted, or a network hiccup all just mean no push
-      // notifications, never a failed connect().
+      // notifications, never a failed connect(). See push_notification_
+      // service.dart for why registration lives here rather than in
+      // RelayClient — RelayClient only knows about the message/signaling
+      // sockets, it has no concept of FCM at all.
       _push.onToken = (token) => unawaited(_registerFcmToken(user, server, token));
+      debugPrint('FCM: connect() succeeded for $user, requesting notification '
+          'permission + token');
       unawaited(_push.requestPermissionAndGetToken().then((token) {
-        if (token != null) unawaited(_registerFcmToken(user, server, token));
+        if (token != null) {
+          unawaited(_registerFcmToken(user, server, token));
+        } else {
+          debugPrint('FCM: no token to register (permission denied, Firebase '
+              'unconfigured, or getToken() failed — see prior log lines)');
+        }
       }));
     } catch (e) {
       lastError = e.toString();
@@ -222,19 +232,27 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// POSTs a fresh or refreshed FCM token to the backend. Best-effort and
-  /// silent on failure — a token the backend never learns about just means
-  /// this device won't get push notifications until the next successful
-  /// registration (e.g. the next token refresh), never a broken app.
+  /// POSTs a fresh or refreshed FCM token to the backend. Best-effort —
+  /// a token the backend never learns about just means this device won't
+  /// get push notifications until the next successful registration (e.g.
+  /// the next token refresh), never a broken app — but logged either way
+  /// (not silent) so a registration failure is diagnosable from
+  /// `adb logcat` instead of a guessing game.
   Future<void> _registerFcmToken(String userId, String server, String token) async {
+    debugPrint('FCM: POST /register_fcm_token for $userId (${token.length} char token)');
     try {
-      await http.post(
+      final resp = await http.post(
         Uri.parse('$server/register_fcm_token'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'user_id': userId, 'fcm_token': token}),
       );
-    } catch (_) {
-      // Best-effort — see docstring.
+      if (resp.statusCode == 200) {
+        debugPrint('FCM: /register_fcm_token succeeded: ${resp.body}');
+      } else {
+        debugPrint('FCM: /register_fcm_token returned HTTP ${resp.statusCode}: ${resp.body}');
+      }
+    } catch (e, st) {
+      debugPrint('FCM: /register_fcm_token request failed: $e\n$st');
     }
   }
 

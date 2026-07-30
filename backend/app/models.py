@@ -54,7 +54,14 @@ class FcmToken(Base):
     on the mobile side). Re-registering (POST /register_fcm_token, or a
     token refresh) overwrites the token; see main.py's register_fcm_token.
     `updated_at` is set explicitly in that endpoint's upsert (server_default
-    only covers the initial INSERT, not the ON CONFLICT UPDATE branch)."""
+    only covers the initial INSERT, not the ON CONFLICT UPDATE branch).
+
+    `pending_notifications`/`last_notified_at` back the notification
+    batching/throttling in message_relay's offline-queue branch (see
+    main.py): every queued message increments the counter, but a push is
+    only actually sent once per NOTIFICATION_BATCH_WINDOW, summarizing
+    however many arrived since the last one — see main.py for the exact
+    algorithm."""
 
     __tablename__ = "fcm_tokens"
 
@@ -63,6 +70,19 @@ class FcmToken(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    pending_notifications: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Mapped[datetime], not Optional[datetime]/`datetime | None`, even
+    # though this column IS nullable (nullable=True below is what actually
+    # controls that): SQLAlchemy 2.0.36's declarative annotation
+    # resolution chokes on ANY Union type here under Python 3.14 specifically
+    # (TypeError: descriptor '__getitem__' requires a 'typing.Union' object
+    # but received a 'tuple', from SQLAlchemy's own union-destringifying
+    # code) — a real environment-specific incompatibility (likely Python
+    # 3.14's PEP 649 deferred annotation evaluation vs. this SQLAlchemy
+    # version's forward-reference handling), not a style choice. No other
+    # column in this file was nullable before this one, which is why this
+    # is the first to hit it.
+    last_notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class OfflineMessage(Base):
