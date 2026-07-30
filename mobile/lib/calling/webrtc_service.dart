@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 
@@ -58,24 +59,50 @@ class WebRTCService {
   Future<List<Map<String, dynamic>>> buildIceServers() async {
     final servers = <Map<String, dynamic>>[_stunServer];
     final base = serverUrl;
-    if (base == null) return servers;
+    if (base == null) {
+      debugPrint('WebRTC: buildIceServers: no serverUrl bound yet, STUN-only');
+      return servers;
+    }
     try {
       final resp = await http
           .get(Uri.parse('$base/turn_credentials'))
           .timeout(const Duration(seconds: 3));
-      if (resp.statusCode != 200) return servers;
+      if (resp.statusCode != 200) {
+        debugPrint('WebRTC: /turn_credentials returned HTTP ${resp.statusCode} — '
+            'proceeding STUN-only. Cross-region/restrictive-NAT calls are far '
+            'more likely to fail without a TURN relay.');
+        return servers;
+      }
       // Metered.ca returns a ready-to-use list of ICE server entries
       // (STUN + TURN over multiple transports, each with its own
       // short-lived credential) — the backend proxies that straight
       // through, so just merge it in as-is.
       final data = jsonDecode(resp.body) as List<dynamic>;
       servers.addAll(data.cast<Map<String, dynamic>>());
-    } catch (_) {
+      debugPrint('WebRTC: /turn_credentials OK, merged ${data.length} ICE server '
+          'entries (STUN+TURN) — urls: ${data.map((e) => (e as Map)['urls']).toList()}');
+    } catch (e) {
+      debugPrint('WebRTC: /turn_credentials fetch failed ($e) — proceeding '
+          'STUN-only. Cross-region/restrictive-NAT calls are far more likely '
+          'to fail without a TURN relay.');
       // TURN unavailable (not configured, network hiccup, backend on an
       // older version without the endpoint) — STUN-only is still a
       // working call for most NAT types, so just proceed without it.
     }
     return servers;
+  }
+
+  /// Best-effort classification of an ICE candidate's type from its raw
+  /// SDP candidate string (standard format includes " typ host"/" typ
+  /// srflx"/" typ relay") — purely for the debug log below, never parsed
+  /// for any behavioral decision. A call that only ever gathers host/srflx
+  /// candidates on both sides (never relay) will fail across restrictive
+  /// NATs/firewalls even with valid TURN credentials fetched — this is
+  /// the single most useful signal for diagnosing exactly that.
+  static String _candidateType(String? candidate) {
+    if (candidate == null) return 'unknown';
+    final match = RegExp(r'typ (\w+)').firstMatch(candidate);
+    return match?.group(1) ?? 'unknown';
   }
 
   Future<void> _createPeerConnection() async {
@@ -85,9 +112,20 @@ class WebRTCService {
       // The trailing empty candidate (end-of-candidates marker) has a null
       // `candidate` field — nothing useful to relay.
       if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
+      debugPrint('WebRTC: local ICE candidate type=${_candidateType(candidate.candidate)}');
       onLocalIceCandidate?.call(candidate);
     };
-    pc.onConnectionState = (state) => onConnectionState?.call(state);
+    pc.onConnectionState = (state) {
+      debugPrint('WebRTC: peer connection state -> $state');
+      onConnectionState?.call(state);
+    };
+    // Separate from onConnectionState above — this is ICE's own state
+    // machine (checking/connected/failed/disconnected), the most direct
+    // signal for "candidates were exchanged but nothing actually
+    // connects," which is exactly what a TURN-relay-unreachable or
+    // restrictive-firewall failure looks like.
+    pc.onIceConnectionState = (state) => debugPrint('WebRTC: ICE connection state -> $state');
+    pc.onIceGatheringState = (state) => debugPrint('WebRTC: ICE gathering state -> $state');
     _pc = pc;
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
