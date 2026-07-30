@@ -23,3 +23,9 @@ backend/.env
 # - FIREBASE_SERVICE_ACCOUNT_JSON itself, via infra/.env (already covered
 #   by the .env ignore rules above)
 backend/firebase-service-account*.json
+# Repo-wide, not just backend/: catches Firebase's own default download
+# filename (<project-id>-firebase-adminsdk-<hash>.json) wherever it might
+# get saved by habit/mistake — e.g. mobile/android/app/, which looks like
+# "where Firebase config goes" but must never hold the actual service
+# account secret, only the safe google-services.json above.
+**/*firebase-adminsdk*.json

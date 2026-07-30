@@ -53,6 +53,14 @@
   "settingsRecoveryPhraseTile": "Recovery phrase",
   "settingsRecoveryPhraseSubtitle": "The only way to restore your identity on a new device",
 
+  "settingsTroubleshooting": "Troubleshooting",
+  "settingsResetEncryptionTile": "Reset encryption",
+  "settingsResetEncryptionSubtitle": "If the app won't connect due to a storage error",
+  "settingsResetEncryptionConfirmTitle": "Reset encryption and start over?",
+  "settingsResetEncryptionConfirmContent": "This permanently deletes your local message history and this device's identity (user id). Only do this if the app is stuck and won't connect — try restarting the app first. This cannot be undone.",
+  "settingsResetEncryptionConfirmButton": "Reset",
+  "settingsResetEncryptionDoneSnackbar": "Encryption reset — set up again to continue",
+
   "incomingCallLabel": "Incoming call",
 
   "inCallCalling": "Calling…",

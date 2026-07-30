@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/locale_controller.dart';
 import '../theme/theme_mode_controller.dart';
@@ -12,6 +13,45 @@ import 'recovery_phrase_screen.dart';
 /// design/amaan-design-system.html.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  /// Manual escape hatch for a device stuck with an unusable encrypted
+  /// store (see SecureStore's docstring — most cases now self-heal
+  /// automatically, this is for whatever that doesn't catch, e.g. a
+  /// local DB file left orphaned by a key that no longer matches it).
+  /// Destructive and irreversible, so this requires an explicit
+  /// confirmation, same pattern as RestoreIdentityScreen's overwrite
+  /// guard.
+  Future<void> _resetEncryption(BuildContext context) async {
+    final loc = AppLocalizations.of(context)!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(loc.settingsResetEncryptionConfirmTitle),
+        content: Text(loc.settingsResetEncryptionConfirmContent),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(loc.commonCancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: context.colors.maroon),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(loc.settingsResetEncryptionConfirmButton),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    await context.read<AppState>().resetEncryption();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(loc.settingsResetEncryptionDoneSnackbar)));
+    // resetEncryption() makes AppState.connected false, so _AppRoot
+    // (main.dart) is already showing SetupScreen underneath — this just
+    // pops Settings (and anything above it) off the stack to reveal it.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +146,26 @@ class SettingsScreen extends StatelessWidget {
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const RecoveryPhraseScreen()),
               ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          Text(loc.settingsTroubleshooting, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.restart_alt, color: c.maroon),
+              title: Text(loc.settingsResetEncryptionTile),
+              subtitle: Text(loc.settingsResetEncryptionSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _resetEncryption(context),
             ),
           ),
         ],

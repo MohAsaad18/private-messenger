@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'protocol_storage.dart';
@@ -19,11 +20,27 @@ class LocalDatabase implements ProtocolStorage {
   /// Opens (creating if needed) the database at [path], keyed with
   /// [hexKey] — a 32-byte key as hex, applied via SQLCipher's raw-key
   /// PRAGMA form so no passphrase-derivation or quoting issues apply.
+  ///
+  /// Note for whoever's chasing a javax.crypto.BadPaddingException here:
+  /// this factory's crypto is native SQLCipher (OpenSSL, via sqlite3's C
+  /// extension), not the javax.crypto Java API at all — a wrong/corrupt
+  /// key on this path fails as a SqliteException ("file is not a
+  /// database" or similar), never that Java exception class. See
+  /// SecureStore's docstring for where a real BadPaddingException
+  /// actually originates (flutter_secure_storage's Android layer).
   factory LocalDatabase.open(String path, String hexKey) {
-    final db = sqlite3.open(path);
-    db.execute('PRAGMA key = "x\'$hexKey\'"');
-    // Fails here (not later) if the key is wrong or the file is corrupt.
-    db.select('SELECT count(*) FROM sqlite_master');
+    debugPrint('LocalDatabase: opening db at $path (key: ${hexKey.length} hex chars)');
+    late final Database db;
+    try {
+      db = sqlite3.open(path);
+      db.execute('PRAGMA key = "x\'$hexKey\'"');
+      // Fails here (not later) if the key is wrong or the file is corrupt.
+      db.select('SELECT count(*) FROM sqlite_master');
+      debugPrint('LocalDatabase: opened + key verified successfully');
+    } catch (e, st) {
+      debugPrint('LocalDatabase: open/key-verify FAILED: $e\n$st');
+      rethrow;
+    }
     db.execute('''
       CREATE TABLE IF NOT EXISTS sessions (
         name TEXT NOT NULL, device_id INTEGER NOT NULL, record BLOB NOT NULL,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -172,9 +173,8 @@ class AppState extends ChangeNotifier {
 
     lastError = null;
     try {
-      final docs = await getApplicationDocumentsDirectory();
       final db = LocalDatabase.open(
-        p.join(docs.path, 'private_messenger.db'),
+        await _dbPath(),
         await _secureStore.getOrCreateDbKeyHex(),
       );
 
@@ -230,6 +230,59 @@ class AppState extends ChangeNotifier {
     } finally {
       notifyListeners();
     }
+  }
+
+  Future<String> _dbPath() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return p.join(docs.path, 'private_messenger.db');
+  }
+
+  /// Full manual reset for a device stuck with an unusable encrypted
+  /// store (see SecureStore's docstring for the automatic version of
+  /// this — this is the explicit, user-triggered escape hatch for cases
+  /// automatic recovery can't reach, e.g. a local SQLCipher DB file left
+  /// orphaned by a key that no longer matches it). Wipes BOTH layers
+  /// together deliberately, not just secure storage alone: leaving a
+  /// stale DB file around with a freshly-regenerated (different) key
+  /// would just trade today's crypto error for the exact same failure on
+  /// the next launch.
+  ///
+  /// Destructive and irreversible: local message history and this
+  /// device's identity (user id) are permanently gone afterward — the UI
+  /// (SettingsScreen) requires an explicit confirmation before calling
+  /// this, same as [restoreFromRecoveryPhrase]'s overwrite guard.
+  Future<void> resetEncryption() async {
+    _relay?.dispose();
+    _db?.close();
+    _db = null;
+    _signal = null;
+    _relay = null;
+    pendingChatPeer = null;
+
+    try {
+      await _secureStore.deleteAll();
+    } catch (e) {
+      debugPrint('AppState.resetEncryption: SecureStore.deleteAll() failed: $e');
+    }
+
+    try {
+      final path = await _dbPath();
+      // SQLite/SQLCipher can leave -wal/-shm auxiliary files alongside
+      // the main one depending on journal mode — clear all three so
+      // nothing stale survives to confuse the next open.
+      for (final suffix in ['', '-wal', '-shm']) {
+        final f = File('$path$suffix');
+        if (await f.exists()) await f.delete();
+      }
+    } catch (e) {
+      debugPrint('AppState.resetEncryption: deleting the local DB file failed: $e');
+    }
+
+    userId = null;
+    displayName = '';
+    serverUrl = defaultRelayUrl;
+    lastError = null;
+    notifyListeners();
   }
 
   /// POSTs a fresh or refreshed FCM token to the backend. Best-effort —

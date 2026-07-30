@@ -50,6 +50,14 @@
   "settingsRecoveryPhraseTile": "عبارة الاسترداد",
   "settingsRecoveryPhraseSubtitle": "الطريقة الوحيدة لاستعادة هويتك على جهاز جديد",
 
+  "settingsTroubleshooting": "استكشاف الأخطاء وإصلاحها",
+  "settingsResetEncryptionTile": "إعادة تعيين التشفير",
+  "settingsResetEncryptionSubtitle": "إذا تعذّر على التطبيق الاتصال بسبب خطأ في التخزين",
+  "settingsResetEncryptionConfirmTitle": "إعادة تعيين التشفير والبدء من جديد؟",
+  "settingsResetEncryptionConfirmContent": "سيؤدي هذا إلى حذف سجل رسائلك المحلي وهوية هذا الجهاز (المعرّف) نهائيًا. افعل هذا فقط إذا كان التطبيق عالقًا ولا يتصل — جرّب إعادة تشغيل التطبيق أولاً. لا يمكن التراجع عن هذا.",
+  "settingsResetEncryptionConfirmButton": "إعادة التعيين",
+  "settingsResetEncryptionDoneSnackbar": "تمت إعادة تعيين التشفير — أعد الإعداد للمتابعة",
+
   "incomingCallLabel": "مكالمة واردة",
 
   "inCallCalling": "جارٍ الاتصال…",
