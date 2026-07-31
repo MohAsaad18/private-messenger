@@ -29,6 +29,8 @@ class WirePayload {
     this.adminId,
     this.memberId,
     this.groupKeyDistB64,
+    this.profileDisplayName,
+    this.profileBio,
   });
 
   factory WirePayload.chat(String text) =>
@@ -66,6 +68,32 @@ class WirePayload {
         nonceB64: nonceB64,
         sizeBytes: sizeBytes,
         durationMs: durationMs,
+      );
+
+  /// Sent 1:1 (through SignalService.encrypt, same as everything else in
+  /// this file except actual group chat text) whenever the sender wants
+  /// the recipient to see their profile — see AppState's trigger points
+  /// (adding/naming a contact, editing your own profile). The photo (if
+  /// any) reuses Feature B's media pipeline exactly like WirePayload
+  /// .media does: [photoMediaId]/[photoKeyB64]/[photoNonceB64] reference
+  /// an encrypted blob already uploaded via MediaService, decrypted only
+  /// by whoever receives this message. The server never sees a name, a
+  /// bio, or photo bytes — only more opaque ciphertext, indistinguishable
+  /// from any other message.
+  factory WirePayload.profileShare({
+    String? displayName,
+    String? bio,
+    String? photoMediaId,
+    String? photoKeyB64,
+    String? photoNonceB64,
+  }) =>
+      WirePayload._(
+        WireKind.profileShare,
+        profileDisplayName: displayName,
+        profileBio: bio,
+        mediaId: photoMediaId,
+        keyB64: photoKeyB64,
+        nonceB64: photoNonceB64,
       );
 
   // --- Feature D: group control messages ----------------------------------
@@ -166,6 +194,12 @@ class WirePayload {
   final String? memberId;
   final String? groupKeyDistB64;
 
+  // Profile sharing only — see WirePayload.profileShare's docstring. The
+  // photo (if any) rides mediaId/keyB64/nonceB64 above, shared with
+  // WireKind.media's fields since it's the same kind of reference.
+  final String? profileDisplayName;
+  final String? profileBio;
+
   String encode() => jsonEncode(switch (kind) {
         WireKind.chat => {'kind': 'chat', 'id': id, 'text': text},
         WireKind.delivered => {'kind': 'delivered', 'ids': ids},
@@ -211,6 +245,14 @@ class WirePayload {
             'groupName': groupName,
           },
         WireKind.groupLeft => {'kind': 'groupLeft', 'groupId': groupId},
+        WireKind.profileShare => {
+            'kind': 'profileShare',
+            if (profileDisplayName != null) 'displayName': profileDisplayName,
+            if (profileBio != null) 'bio': profileBio,
+            if (mediaId != null) 'photoMediaId': mediaId,
+            if (keyB64 != null) 'photoKey': keyB64,
+            if (nonceB64 != null) 'photoNonce': nonceB64,
+          },
       });
 
   /// Decodes a decrypted plaintext. Anything that isn't a recognizable
@@ -279,6 +321,15 @@ class WirePayload {
             );
           case 'groupLeft':
             return WirePayload._(WireKind.groupLeft, groupId: map['groupId'] as String?);
+          case 'profileShare':
+            return WirePayload._(
+              WireKind.profileShare,
+              profileDisplayName: map['displayName'] as String?,
+              profileBio: map['bio'] as String?,
+              mediaId: map['photoMediaId'] as String?,
+              keyB64: map['photoKey'] as String?,
+              nonceB64: map['photoNonce'] as String?,
+            );
         }
       }
     } catch (_) {
@@ -299,6 +350,7 @@ enum WireKind {
   groupMemberRemoved,
   groupRenamed,
   groupLeft,
+  profileShare,
 }
 
 const String _idAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';

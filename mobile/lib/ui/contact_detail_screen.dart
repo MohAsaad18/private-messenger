@@ -13,10 +13,12 @@ import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../validation.dart';
 
-/// Contact detail / profile view (Feature C). Everything shown here about
-/// [peer] is either your own local nickname/photo/note for them (never
-/// their real choice — this app has no concept of a contact's own
-/// self-reported profile, by design, see ProfileScreen's docstring) or
+/// Contact detail / profile view. Shows two distinct things, clearly
+/// separated: [peer]'s own self-reported profile (name/photo/bio, received
+/// peer-to-peer over the Signal-encrypted channel — see WirePayload
+/// .profileShare — never fetched from or stored by the server), and your
+/// own private local nickname/photo/note for them (never transmitted
+/// anywhere, same as before — see ProfileScreen's docstring). Also shows
 /// presence data the backend actually tracks (online/last-seen — see
 /// GET /presence/{user_id} in main.py).
 class ContactDetailScreen extends StatefulWidget {
@@ -192,12 +194,70 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
     final state = context.watch<AppState>();
     final blocked = state.isBlocked(widget.peer);
     final photoPath = _photoPath;
+    final theirs = state.theirProfile(widget.peer);
+    final theyShared =
+        theirs.displayName != null || theirs.bio != null || theirs.photoPath != null;
 
     return Scaffold(
       appBar: AppBar(title: Text(loc.contactDetailTitle)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Text(loc.contactDetailTheirProfileTitle,
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: theyShared
+                ? Row(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: c.surfaceAlt,
+                          shape: BoxShape.circle,
+                          image: theirs.photoPath == null
+                              ? null
+                              : DecorationImage(
+                                  image: FileImage(File(theirs.photoPath!)), fit: BoxFit.cover),
+                        ),
+                        child: theirs.photoPath != null
+                            ? null
+                            : Icon(Icons.person_outline, color: c.primary),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (theirs.displayName != null)
+                              Text(theirs.displayName!,
+                                  style: Theme.of(context).textTheme.titleSmall),
+                            if (theirs.bio != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(theirs.bio!,
+                                    style: TextStyle(fontSize: 12, color: c.textMuted)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    loc.contactDetailTheirProfileNotShared,
+                    style: TextStyle(fontSize: 12, color: c.textMuted),
+                  ),
+          ),
+          const SizedBox(height: 24),
           Center(
             child: GestureDetector(
               onTap: _pickPhoto,

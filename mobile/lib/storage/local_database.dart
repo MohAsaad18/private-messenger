@@ -115,6 +115,13 @@ class LocalDatabase implements ProtocolStorage {
       // `peer`) and for all outgoing messages (always self). See
       // LocalDatabase.saveGroupMessage.
       'ALTER TABLE messages ADD COLUMN sender_id TEXT',
+      // Profile sharing: a contact's OWN self-reported profile, as they
+      // told us over the encrypted channel (WireKind.profileShare) —
+      // distinct from photo_path/note above, which are OUR private
+      // annotations about them. See LocalDatabase.setTheirProfile.
+      'ALTER TABLE contacts ADD COLUMN their_display_name TEXT',
+      'ALTER TABLE contacts ADD COLUMN their_bio TEXT',
+      'ALTER TABLE contacts ADD COLUMN their_photo_path TEXT',
     ]) {
       try {
         db.execute(ddl);
@@ -140,7 +147,8 @@ class LocalDatabase implements ProtocolStorage {
           PRIMARY KEY (name, device_id));
         CREATE TABLE contacts (
           user_id TEXT PRIMARY KEY, display_name TEXT,
-          photo_path TEXT, note TEXT, is_blocked INTEGER NOT NULL DEFAULT 0);
+          photo_path TEXT, note TEXT, is_blocked INTEGER NOT NULL DEFAULT 0,
+          their_display_name TEXT, their_bio TEXT, their_photo_path TEXT);
         CREATE TABLE messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           peer TEXT NOT NULL, outgoing INTEGER NOT NULL,
@@ -422,6 +430,34 @@ class LocalDatabase implements ProtocolStorage {
           row['user_id'] as String,
       ];
 
+  // --- Profile sharing: a contact's own self-reported profile, received
+  // over the encrypted channel (WireKind.profileShare) — see AppState's
+  // _handleProfileShare. Distinct from photo_path/note above (your own
+  // private annotations about them, never transmitted either way).
+
+  TheirProfile theirProfile(String userId) {
+    final rs = _db.select(
+        'SELECT their_display_name, their_bio, their_photo_path FROM contacts '
+        'WHERE user_id = ?',
+        [userId]);
+    if (rs.isEmpty) return const TheirProfile();
+    final row = rs.first;
+    return TheirProfile(
+      displayName: row['their_display_name'] as String?,
+      bio: row['their_bio'] as String?,
+      photoPath: row['their_photo_path'] as String?,
+    );
+  }
+
+  void setTheirProfile(String userId,
+      {String? displayName, String? bio, String? photoPath}) {
+    addContact(userId);
+    _db.execute(
+        'UPDATE contacts SET their_display_name = ?, their_bio = ?, '
+        'their_photo_path = ? WHERE user_id = ?',
+        [displayName, bio, photoPath, userId]);
+  }
+
   // --- Feature C: own profile (local-only, never transmitted) ------------
 
   SelfProfile selfProfile() {
@@ -664,4 +700,18 @@ class SelfProfile {
   final String? displayName;
   final String? photoPath;
   final String? bio;
+}
+
+/// A contact's own self-reported profile, as received over the
+/// Signal-encrypted channel (WireKind.profileShare) — never fetched from
+/// or stored by the server; see LocalDatabase.theirProfile/setTheirProfile
+/// and AppState._handleProfileShare. `photoPath` is a local cache of the
+/// decrypted photo (same download-on-receipt pattern as Feature B
+/// attachments), not the profile photo itself.
+class TheirProfile {
+  const TheirProfile({this.displayName, this.bio, this.photoPath});
+
+  final String? displayName;
+  final String? bio;
+  final String? photoPath;
 }

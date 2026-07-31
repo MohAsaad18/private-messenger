@@ -142,6 +142,8 @@
   "contactDetailBlockConfirmContent": "You won't receive their messages or calls, and they won't be told they're blocked. You can unblock them any time.",
   "contactDetailSaveButton": "Save",
   "contactDetailLocalOnlyNotice": "The photo and note below are private annotations you set yourself — they don't come from this contact and are never sent anywhere. Blank until you fill them in.",
+  "contactDetailTheirProfileTitle": "Their profile",
+  "contactDetailTheirProfileNotShared": "Hasn't shared a profile with you yet — this appears automatically once they add or name you.",
 
   "blockedContactsTitle": "Blocked contacts",
   "blockedContactsEmpty": "No blocked contacts",

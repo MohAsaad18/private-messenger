@@ -495,6 +495,8 @@ class AppState extends ChangeNotifier {
           _handleGroupRenamed(db, from, payload);
         case WireKind.groupLeft:
           await _handleGroupLeft(db, signal, uid, from, payload);
+        case WireKind.profileShare:
+          await _handleProfileShare(db, from, payload);
       }
     } catch (e) {
       // Undecryptable frame — record the failure instead of crashing.
@@ -557,7 +559,7 @@ class AppState extends ChangeNotifier {
 
     final myDist = await signal.createGroupSenderKey(groupId);
     for (final member in payload.memberIds.where((m) => m != uid)) {
-      await _sendGroupControl(
+      await _send1to1Control(
           member, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: myDist));
     }
   }
@@ -583,7 +585,7 @@ class AppState extends ChangeNotifier {
     db.addGroupMember(groupId, memberId);
     db.addContact(memberId);
     final myDist = await signal.createGroupSenderKey(groupId);
-    await _sendGroupControl(
+    await _send1to1Control(
         memberId, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: myDist));
   }
 
@@ -627,23 +629,52 @@ class AppState extends ChangeNotifier {
     await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
   }
 
+  /// Profile sharing: [from] sent us their profile (see
+  /// AppState._shareProfileWith / WirePayload.profileShare). Downloads
+  /// and decrypts the photo if one was included (same MediaService
+  /// pipeline as any other Feature B attachment — the server never sees
+  /// the decrypted bytes) and stores it all as [from]'s self-reported
+  /// profile, kept separate from our own local nickname/note for them.
+  Future<void> _handleProfileShare(LocalDatabase db, String from, WirePayload payload) async {
+    String? photoPath;
+    final mediaId = payload.mediaId;
+    final keyB64 = payload.keyB64;
+    final nonceB64 = payload.nonceB64;
+    final media = _media;
+    if (mediaId != null && keyB64 != null && nonceB64 != null && media != null) {
+      try {
+        photoPath = await media.downloadAndDecrypt(
+          mediaId: mediaId,
+          keyB64: keyB64,
+          nonceB64: nonceB64,
+          fileName: 'profile_$from.jpg',
+        );
+      } catch (e) {
+        debugPrint('AppState._handleProfileShare: photo download failed for $from: $e');
+        // Still store name/bio even if the photo download failed.
+      }
+    }
+    db.setTheirProfile(from,
+        displayName: payload.profileDisplayName, bio: payload.profileBio, photoPath: photoPath);
+  }
+
   Future<void> _rotateAndRedistributeGroupKey(
       LocalDatabase db, SignalService signal, String uid, String groupId) async {
     await signal.rotateGroupSenderKey(groupId);
     final newDist = await signal.createGroupSenderKey(groupId);
     for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
-      await _sendGroupControl(
+      await _send1to1Control(
           member, WirePayload.groupKeyDistribution(groupId: groupId, groupKeyDistB64: newDist));
     }
   }
 
-  /// 1:1-encrypted send for a group control message — see wire_payload
-  /// .dart's group factories' docstrings for why these never use group
-  /// crypto. Best-effort like [_sendReceipt]: a failed control message
-  /// (e.g. the peer's prekey bundle is gone) shouldn't break the caller's
-  /// own group-state update, which has already happened locally by the
-  /// time this is called.
-  Future<void> _sendGroupControl(String peer, WirePayload payload) async {
+  /// 1:1-encrypted send for a control-plane payload — group control
+  /// messages (see wire_payload.dart's group factories' docstrings for
+  /// why those never use group crypto) and profile shares alike. Best-
+  /// effort like [_sendReceipt]: a failed send (e.g. the peer's prekey
+  /// bundle is gone) shouldn't break the caller's own state update,
+  /// which has already happened locally by the time this is called.
+  Future<void> _send1to1Control(String peer, WirePayload payload) async {
     final signal = _signal;
     final relay = _relay;
     if (signal == null || relay == null) return;
@@ -708,10 +739,19 @@ class AppState extends ChangeNotifier {
   /// auto-add-on-incoming-message path (_onIncoming, below) can add a
   /// contact without naming them — see LocalDatabase.addContact for the
   /// exact never-clobber-an-existing-name semantics that makes that safe.
+  ///
+  /// Profile sharing: explicitly naming a contact (adding them, or later
+  /// renaming them from ContactDetailScreen) is the trigger point for
+  /// sending them your own profile — see [_shareProfileWith]. The silent
+  /// auto-add path above (displayName: null) does NOT trigger a share;
+  /// only an explicit, non-empty name does, since that's the point where
+  /// you've actually identified this as someone you're engaging with.
   void addContact(String peer, {String? displayName}) {
     final trimmed = displayName?.trim();
-    _db?.addContact(peer, displayName: (trimmed == null || trimmed.isEmpty) ? null : trimmed);
+    final named = trimmed != null && trimmed.isNotEmpty;
+    _db?.addContact(peer, displayName: named ? trimmed : null);
     notifyListeners();
+    if (named) unawaited(_shareProfileWith(peer));
   }
 
   // --- Feature C: profile, contact annotations, blocking ------------------
@@ -735,9 +775,72 @@ class AppState extends ChangeNotifier {
 
   SelfProfile get selfProfile => _db?.selfProfile() ?? const SelfProfile();
 
+  /// The contact's OWN self-reported profile (Profile sharing) — see
+  /// LocalDatabase.theirProfile. Distinct from [contactPhotoPath]/
+  /// [contactNote] above, which are your own private annotations.
+  TheirProfile theirProfile(String peer) => _db?.theirProfile(peer) ?? const TheirProfile();
+
+  /// Re-broadcasts your profile to every existing contact whenever you
+  /// edit it — otherwise a contact added/named before you ever filled in
+  /// your profile would be stuck with a stale (or blank) view of you
+  /// forever.
   void setSelfProfile({String? displayName, String? photoPath, String? bio}) {
     _db?.setSelfProfile(displayName: displayName, photoPath: photoPath, bio: bio);
     notifyListeners();
+    final contacts = _db?.contacts() ?? const [];
+    for (final peer in contacts) {
+      unawaited(_shareProfileWith(peer));
+    }
+  }
+
+  /// Sends your current self-profile to [peer] over the existing 1:1
+  /// Signal-encrypted channel — see WirePayload.profileShare's docstring
+  /// for why this is peer-to-peer (no server storage, no public lookup
+  /// endpoint: the server sees only more opaque ciphertext). Best-effort,
+  /// like every other control-plane send in this class — a failure here
+  /// never surfaces as an error to whatever UI action triggered it.
+  Future<void> _shareProfileWith(String peer) async {
+    final db = _db;
+    final signal = _signal;
+    final media = _media;
+    final uid = userId;
+    if (db == null || signal == null || uid == null) return;
+    if (db.isBlocked(peer)) return;
+
+    final profile = db.selfProfile();
+    String? photoMediaId;
+    String? photoKeyB64;
+    String? photoNonceB64;
+    final photoPath = profile.photoPath;
+    if (photoPath != null && media != null) {
+      try {
+        final bytes = await File(photoPath).readAsBytes();
+        final uploaded = await media.encryptAndUpload(
+          bytes: bytes,
+          senderId: uid,
+          recipientId: peer,
+          mediaType: 'image',
+          fileName: p.basename(photoPath),
+        );
+        photoMediaId = uploaded.mediaId;
+        photoKeyB64 = uploaded.keyB64;
+        photoNonceB64 = uploaded.nonceB64;
+      } catch (e) {
+        debugPrint('AppState._shareProfileWith: photo upload failed for $peer: $e');
+        // Still share name/bio even if the photo upload failed.
+      }
+    }
+
+    await _send1to1Control(
+      peer,
+      WirePayload.profileShare(
+        displayName: profile.displayName,
+        bio: profile.bio,
+        photoMediaId: photoMediaId,
+        photoKeyB64: photoKeyB64,
+        photoNonceB64: photoNonceB64,
+      ),
+    );
   }
 
   Future<void> sendMessage(String peer, String text) async {
@@ -781,7 +884,7 @@ class AppState extends ChangeNotifier {
     db.createGroup(groupId, name: name, adminId: uid, memberIds: allMembers);
     final myDist = await signal.createGroupSenderKey(groupId);
     for (final member in memberIds) {
-      await _sendGroupControl(
+      await _send1to1Control(
           member,
           WirePayload.groupInvite(
             groupId: groupId,
@@ -816,11 +919,11 @@ class AppState extends ChangeNotifier {
     db.addGroupMember(groupId, memberId);
     db.addContact(memberId);
     for (final member in db.groupMembers(groupId).where((m) => m != uid && m != memberId)) {
-      await _sendGroupControl(
+      await _send1to1Control(
           member, WirePayload.groupMemberAdded(groupId: groupId, memberId: memberId));
     }
     final myDist = await signal.createGroupSenderKey(groupId);
-    await _sendGroupControl(
+    await _send1to1Control(
         memberId,
         WirePayload.groupInvite(
           groupId: groupId,
@@ -849,7 +952,7 @@ class AppState extends ChangeNotifier {
     }
     db.removeGroupMember(groupId, memberId);
     for (final peer in [...db.groupMembers(groupId).where((m) => m != uid), memberId]) {
-      await _sendGroupControl(
+      await _send1to1Control(
           peer, WirePayload.groupMemberRemoved(groupId: groupId, memberId: memberId));
     }
     await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
@@ -866,7 +969,7 @@ class AppState extends ChangeNotifier {
     }
     db.renameGroup(groupId, name);
     for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
-      await _sendGroupControl(member, WirePayload.groupRenamed(groupId: groupId, groupName: name));
+      await _send1to1Control(member, WirePayload.groupRenamed(groupId: groupId, groupName: name));
     }
     notifyListeners();
   }
@@ -890,7 +993,7 @@ class AppState extends ChangeNotifier {
     final uid = userId;
     if (db == null || uid == null) throw StateError('Not connected');
     for (final member in db.groupMembers(groupId).where((m) => m != uid)) {
-      await _sendGroupControl(member, WirePayload.groupLeft(groupId: groupId));
+      await _send1to1Control(member, WirePayload.groupLeft(groupId: groupId));
     }
     db.deleteGroup(groupId);
     notifyListeners();

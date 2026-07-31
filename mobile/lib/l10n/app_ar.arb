@@ -139,6 +139,8 @@
   "contactDetailBlockConfirmContent": "لن تتلقى رسائلهم أو مكالماتهم، ولن يتم إعلامهم بأنهم محظورون. يمكنك إلغاء حظرهم في أي وقت.",
   "contactDetailSaveButton": "حفظ",
   "contactDetailLocalOnlyNotice": "الصورة والملاحظة أدناه هي تعليقات خاصة تضبطها بنفسك — لا تأتي من جهة الاتصال هذه ولا تُرسل إلى أي مكان. تبقى فارغة حتى تملأها.",
+  "contactDetailTheirProfileTitle": "ملفهم الشخصي",
+  "contactDetailTheirProfileNotShared": "لم يشاركوا ملفهم الشخصي معك بعد — سيظهر هذا تلقائيًا بمجرد أن يضيفوك أو يسمّوك.",
 
   "blockedContactsTitle": "جهات الاتصال المحظورة",
   "blockedContactsEmpty": "لا توجد جهات اتصال محظورة",

@@ -100,6 +100,9 @@ void main() {
           // <-> desktop path — no group state to react to here.
           stdout.writeln('[peer] received group control message '
               '(${payload.kind}) from $from — this manual driver ignores it');
+        case WireKind.profileShare:
+          stdout.writeln('[peer] received profile share from $from '
+              '(name=${payload.profileDisplayName}) — this manual driver ignores it');
       }
     }
 

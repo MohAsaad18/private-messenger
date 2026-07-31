@@ -195,6 +195,53 @@ void main() {
     });
   });
 
+  group('LocalDatabase Profile sharing: a contact\'s received profile', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('defaults to an empty profile for an unknown contact', () {
+      final profile = db.theirProfile('bob');
+      expect(profile.displayName, isNull);
+      expect(profile.bio, isNull);
+      expect(profile.photoPath, isNull);
+    });
+
+    test('setTheirProfile then theirProfile round-trips all fields', () {
+      db.setTheirProfile('bob',
+          displayName: 'Bob', bio: 'on vacation', photoPath: '/tmp/bob.jpg');
+      final profile = db.theirProfile('bob');
+      expect(profile.displayName, 'Bob');
+      expect(profile.bio, 'on vacation');
+      expect(profile.photoPath, '/tmp/bob.jpg');
+    });
+
+    test('setTheirProfile creates the contact row if it does not exist yet', () {
+      db.setTheirProfile('stranger', displayName: 'Stranger');
+      expect(db.theirProfile('stranger').displayName, 'Stranger');
+    });
+
+    test('their profile is independent of your own local nickname/note for them', () {
+      db.addContact('bob', displayName: 'Bobby (my nickname)');
+      db.setContactAnnotations('bob', note: 'met at work');
+      db.setTheirProfile('bob', displayName: 'Bob', bio: 'their real bio');
+
+      expect(db.displayName('bob'), 'Bobby (my nickname)');
+      expect(db.contactNote('bob'), 'met at work');
+      expect(db.theirProfile('bob').displayName, 'Bob');
+      expect(db.theirProfile('bob').bio, 'their real bio');
+    });
+
+    test('setTheirProfile called again overwrites rather than duplicating', () {
+      db.setTheirProfile('bob', displayName: 'Bob', bio: 'first');
+      db.setTheirProfile('bob', displayName: 'Bob 2', bio: 'second');
+      final profile = db.theirProfile('bob');
+      expect(profile.displayName, 'Bob 2');
+      expect(profile.bio, 'second');
+    });
+  });
+
   group('LocalDatabase Feature B: media messages', () {
     late LocalDatabase db;
 

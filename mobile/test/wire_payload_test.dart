@@ -136,6 +136,42 @@ void main() {
     });
   });
 
+  group('WirePayload profileShare', () {
+    test('round-trips name, bio, and photo reference', () {
+      final p = WirePayload.profileShare(
+        displayName: 'Alice',
+        bio: 'busy until 5pm',
+        photoMediaId: 'srv789',
+        photoKeyB64: 'a2V5',
+        photoNonceB64: 'bm9uY2U=',
+      );
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.profileShare);
+      expect(decoded.profileDisplayName, 'Alice');
+      expect(decoded.profileBio, 'busy until 5pm');
+      expect(decoded.mediaId, 'srv789');
+      expect(decoded.keyB64, 'a2V5');
+      expect(decoded.nonceB64, 'bm9uY2U=');
+    });
+
+    test('round-trips with no photo (name/bio only)', () {
+      final p = WirePayload.profileShare(displayName: 'Bob', bio: null);
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.profileShare);
+      expect(decoded.profileDisplayName, 'Bob');
+      expect(decoded.profileBio, isNull);
+      expect(decoded.mediaId, isNull);
+    });
+
+    test('round-trips with everything null (cleared profile)', () {
+      final p = WirePayload.profileShare();
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.profileShare);
+      expect(decoded.profileDisplayName, isNull);
+      expect(decoded.profileBio, isNull);
+    });
+  });
+
   group('WirePayload legacy/malformed input', () {
     test('bare plaintext (pre-receipt client) decodes as an idless chat', () {
       final decoded = WirePayload.decode('just some old-format text');
