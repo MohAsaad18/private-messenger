@@ -783,13 +783,118 @@ class AppState extends ChangeNotifier {
   /// Re-broadcasts your profile to every existing contact whenever you
   /// edit it — otherwise a contact added/named before you ever filled in
   /// your profile would be stuck with a stale (or blank) view of you
-  /// forever.
+  /// forever. Also pushes to the backend's /profile/{userId} (see
+  /// [_pushProfileToBackend]) so a contact who hasn't exchanged a 1:1
+  /// session with you yet — or was offline when the P2P share went out —
+  /// can still fetch it on demand.
   void setSelfProfile({String? displayName, String? photoPath, String? bio}) {
     _db?.setSelfProfile(displayName: displayName, photoPath: photoPath, bio: bio);
     notifyListeners();
     final contacts = _db?.contacts() ?? const [];
     for (final peer in contacts) {
       unawaited(_shareProfileWith(peer));
+    }
+    unawaited(_pushProfileToBackend());
+  }
+
+  /// PUTs your current profile to the backend — see main.py's
+  /// UserProfile/update_profile docstrings for the (deliberate, flagged)
+  /// access-control tradeoffs of this endpoint. One upload/PUT covers
+  /// every contact at once, unlike [_shareProfileWith]'s per-peer
+  /// re-encryption — the backend just stores one copy. Best-effort, same
+  /// as every other network side-effect in this class.
+  Future<void> _pushProfileToBackend() async {
+    final db = _db;
+    final media = _media;
+    final uid = userId;
+    final server = connected ? serverUrl : null;
+    if (db == null || media == null || uid == null || server == null) return;
+
+    final profile = db.selfProfile();
+    String? photoMediaId;
+    String? photoKeyB64;
+    String? photoNonceB64;
+    final photoPath = profile.photoPath;
+    if (photoPath != null) {
+      try {
+        final bytes = await File(photoPath).readAsBytes();
+        final uploaded = await media.encryptAndUpload(
+          bytes: bytes,
+          senderId: uid,
+          recipientId: uid, // no single recipient for a backend-hosted profile photo
+          mediaType: 'profile_photo',
+          fileName: p.basename(photoPath),
+        );
+        photoMediaId = uploaded.mediaId;
+        photoKeyB64 = uploaded.keyB64;
+        photoNonceB64 = uploaded.nonceB64;
+      } catch (e) {
+        debugPrint('AppState._pushProfileToBackend: photo upload failed: $e');
+        // Still push name/bio even if the photo upload failed.
+      }
+    }
+
+    try {
+      final resp = await http.put(
+        Uri.parse('$server/profile/$uid'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'display_name': profile.displayName,
+          'bio_status': profile.bio,
+          'photo_media_id': photoMediaId,
+          'photo_key': photoKeyB64,
+          'photo_nonce': photoNonceB64,
+        }),
+      );
+      debugPrint('AppState._pushProfileToBackend: PUT /profile/$uid -> '
+          'HTTP ${resp.statusCode}');
+    } catch (e) {
+      debugPrint('AppState._pushProfileToBackend: request failed: $e');
+    }
+  }
+
+  /// Fetches [peer]'s profile from the backend (main.py's GET
+  /// /profile/{user_id}) and merges it into the same local cache
+  /// [_shareProfileWith]'s P2P path already populates — see
+  /// LocalDatabase.setTheirProfile — so ContactDetailScreen doesn't need
+  /// to know or care which of the two mechanisms actually delivered the
+  /// data. Called when a contact's detail screen opens. Best-effort: any
+  /// failure just leaves whatever was already cached locally (from a
+  /// prior P2P share or fetch) in place.
+  Future<void> fetchContactProfile(String peer) async {
+    final db = _db;
+    final media = _media;
+    if (db == null || !connected) return;
+    try {
+      final resp = await http
+          .get(Uri.parse('$serverUrl/profile/$peer'))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode != 200) return;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+
+      String? photoPath;
+      final photoUrl = data['profile_photo_url'] as String?;
+      final keyB64 = data['photo_key'] as String?;
+      final nonceB64 = data['photo_nonce'] as String?;
+      if (photoUrl != null && keyB64 != null && nonceB64 != null && media != null) {
+        // profile_photo_url is "/media/{id}" — media_id is everything
+        // after the last slash, same shape MediaService already expects.
+        final mediaId = photoUrl.split('/').last;
+        try {
+          photoPath = await media.downloadAndDecrypt(
+            mediaId: mediaId, keyB64: keyB64, nonceB64: nonceB64, fileName: 'profile_$peer.jpg');
+        } catch (e) {
+          debugPrint('AppState.fetchContactProfile: photo download failed for $peer: $e');
+        }
+      }
+
+      db.setTheirProfile(peer,
+          displayName: data['display_name'] as String?,
+          bio: data['bio_status'] as String?,
+          photoPath: photoPath ?? db.theirProfile(peer).photoPath);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('AppState.fetchContactProfile: request failed for $peer: $e');
     }
   }
 

@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import fcm, redis_client
 from .db import async_session, get_session, init_db
-from .models import FcmToken, Media, OfflineMessage, OneTimePrekey, User
+from .models import FcmToken, Media, OfflineMessage, OneTimePrekey, User, UserProfile
 from .redis_client import RedisRateLimiter
 
 # TODO(diagnostic, remove once the real-device delivery bug is confirmed
@@ -196,6 +196,14 @@ media_download_limiter = RedisRateLimiter("media_download", max_requests=60)
 # shows up.
 MEDIA_MAX_BYTES = 25 * 1024 * 1024
 
+# Profile sharing (backend path): read/write of the public-ish profile
+# record — see UserProfile's docstring for why GET is intentionally
+# unauthenticated like /prekey_bundle. PUT gets the tighter cap (a write,
+# same reasoning as media_upload above); GET matches presence's cap since
+# it's a similarly cheap, frequently-polled read.
+profile_get_limiter = RedisRateLimiter("profile_get", max_requests=60)
+profile_put_limiter = RedisRateLimiter("profile_put", max_requests=20)
+
 # Notification batching/throttling (see message_relay's offline-queue
 # branch): at most one push per recipient per window, summarizing however
 # many messages queued up during it.
@@ -254,6 +262,22 @@ class FcmTokenIn(BaseModel):
 
 class TestNotificationIn(BaseModel):
     user_id: str
+
+
+class ProfileUpdateIn(BaseModel):
+    """See UserProfile's docstring for the access-control tradeoffs of
+    this whole feature. Full replace, not a partial merge (same as
+    register_keys/register_fcm_token elsewhere in this file) — the
+    mobile client always sends its complete current profile state
+    (AppState.setSelfProfile has the whole thing in memory already), so
+    there's no need for PATCH-style partial-update semantics. A field
+    left as None here overwrites whatever was there before with None."""
+
+    display_name: str | None = None
+    bio_status: str | None = None
+    photo_media_id: str | None = None
+    photo_key: str | None = None
+    photo_nonce: str | None = None
 
 
 @app.get("/health")
@@ -482,7 +506,83 @@ async def get_presence(user_id: str, request: Request):
     return {"online": online, "last_seen": last_seen}
 
 
-_ALLOWED_MEDIA_TYPES = {"image", "voice", "file"}
+@app.put("/profile/{user_id}")
+async def update_profile(
+    user_id: str, body: ProfileUpdateIn, request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """Pushes [user_id]'s current profile — called whenever the mobile
+    app's own profile is edited (AppState.setSelfProfile). See
+    ProfileUpdateIn's docstring for the full-replace semantics and
+    UserProfile's docstring for why this endpoint has no ownership check
+    at all: anyone who knows [user_id] can overwrite their profile. A
+    real gap, consistent with this backend's existing no-auth model
+    everywhere else (see /register_keys), not something this endpoint
+    introduces on its own."""
+    if not await profile_put_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    fields = dict(
+        display_name=body.display_name,
+        bio_status=body.bio_status,
+        photo_media_id=body.photo_media_id,
+        photo_key=body.photo_key,
+        photo_nonce=body.photo_nonce,
+        updated_at=func.now(),
+    )
+    stmt = pg_insert(UserProfile).values(user_id=user_id, **fields)
+    stmt = stmt.on_conflict_do_update(index_elements=[UserProfile.user_id], set_=fields)
+    await session.execute(stmt)
+    await session.commit()
+    logger.info("update_profile: user_id=%s display_name=%r has_photo=%s",
+                user_id, body.display_name, body.photo_media_id is not None)
+    return {"status": "updated", "user_id": user_id}
+
+
+@app.get("/profile/{user_id}")
+async def get_profile(
+    user_id: str, request: Request, session: AsyncSession = Depends(get_session)
+):
+    """Fetches [user_id]'s profile — called when viewing a contact's
+    detail screen. Merges in the same online/last-seen data
+    /presence/{user_id} exposes, so the mobile client only needs one
+    request instead of two. See UserProfile's docstring for why
+    `photo_key`/`photo_nonce` are included in a response anyone can
+    fetch: withholding them wouldn't actually restrict access, since this
+    endpoint has no auth to begin with."""
+    if not await profile_get_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    row = await session.get(UserProfile, user_id)
+    online = await redis_client.is_online(user_id)
+    last_seen_ts = await redis_client.get_last_seen(user_id)
+    last_seen = (
+        datetime.fromtimestamp(last_seen_ts, tz=timezone.utc).isoformat()
+        if last_seen_ts is not None
+        else None
+    )
+    return {
+        "user_id": user_id,
+        "display_name": row.display_name if row else None,
+        "bio_status": row.bio_status if row else None,
+        "profile_photo_url": f"/media/{row.photo_media_id}" if row and row.photo_media_id else None,
+        "photo_key": row.photo_key if row else None,
+        "photo_nonce": row.photo_nonce if row else None,
+        "online": online,
+        "last_seen": last_seen,
+    }
+
+
+_ALLOWED_MEDIA_TYPES = {"image", "voice", "file", "profile_photo"}
+# Profile photos aren't ephemeral chat attachments — they represent
+# whatever your CURRENT profile photo is, so they get a long-lived TTL
+# instead of the normal 30 days (still stored/served through the exact
+# same encrypted-media pipeline as everything else, see media_upload/
+# media_download below). A stale one just gets overwritten by the next
+# profile edit's upload; nothing proactively deletes the old one, same
+# "orphaned but harmless" tradeoff as not bothering to clean up a
+# replaced media_id.
+PROFILE_PHOTO_TTL = timedelta(days=3650)
 
 
 @app.post("/media/upload")
@@ -530,6 +630,7 @@ async def media_upload(
         raise HTTPException(500, f"Failed to store attachment: {e}") from e
 
     now = datetime.now(timezone.utc)
+    ttl = PROFILE_PHOTO_TTL if media_type == "profile_photo" else MEDIA_TTL
     session.add(Media(
         id=media_id,
         sender_id=sender_id,
@@ -537,7 +638,7 @@ async def media_upload(
         media_type=media_type,
         file_name=file_name,
         created_at=now,
-        expires_at=now + MEDIA_TTL,
+        expires_at=now + ttl,
     ))
     await session.commit()
     logger.info(

@@ -118,6 +118,42 @@ class Media(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class UserProfile(Base):
+    """A user's profile, as they've explicitly pushed it via PUT
+    /profile/{user_id} — display name, bio/status, and a reference to an
+    encrypted photo (stored the same way any Feature B attachment is, see
+    Media above, just with a long-lived TTL instead of the normal 30
+    days — see main.py's media_upload).
+
+    Unlike everything else in this backend, this table's whole POINT is
+    to be readable by anyone who knows a user_id (GET /profile/{user_id}
+    has no auth, same as /prekey_bundle/{user_id}) — that's a deliberate
+    product requirement (see the profile-sharing feature this backs), not
+    an oversight. `photo_key`/`photo_nonce` are included so any caller can
+    decrypt the photo too: since the endpoint itself is unauthenticated,
+    withholding the key from the response wouldn't actually restrict who
+    can read it, just add a pointless extra step. The encryption here
+    protects the data at rest/in transit, not from other API callers —
+    that's a real, deliberate trade-off of this design, not a mistake.
+
+    No signature/ownership check on the PUT either — same pre-existing
+    gap /register_keys already has (this backend has no auth system at
+    all): anyone who knows a user_id could push a profile claiming to be
+    them. Flagged, not silently accepted as fine."""
+
+    __tablename__ = "user_profiles"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    display_name: Mapped[str] = mapped_column(Text, nullable=True)
+    bio_status: Mapped[str] = mapped_column(Text, nullable=True)
+    photo_media_id: Mapped[str] = mapped_column(String, nullable=True)
+    photo_key: Mapped[str] = mapped_column(Text, nullable=True)
+    photo_nonce: Mapped[str] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class OfflineMessage(Base):
     """A relayed message queued because the recipient wasn't connected.
     `payload` is the JSON-encoded {"from": sender_id, "ciphertext": ...}

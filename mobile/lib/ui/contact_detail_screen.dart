@@ -48,6 +48,10 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
     _photoPath = state.contactPhotoPath(widget.peer);
     _pollPresence();
     _presenceTimer = Timer.periodic(const Duration(seconds: 15), (_) => _pollPresence());
+    // Once per screen-open, not on the presence timer's 15s cadence —
+    // unlike presence this can involve downloading+decrypting a photo,
+    // too heavy to repeat that often. See AppState.fetchContactProfile.
+    unawaited(state.fetchContactProfile(widget.peer));
   }
 
   @override
