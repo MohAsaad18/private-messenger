@@ -105,6 +105,17 @@
   "settingsVoiceRetentionDays": "{days} days",
   "@settingsVoiceRetentionDays": {"placeholders": {"days": {"type": "int"}}},
 
+  "settingsDebugLogsTile": "Debug logs",
+  "settingsDebugLogsSubtitle": "Technical logs for diagnosing connection or call problems",
+  "debugLogTitle": "Debug logs",
+  "debugLogEmpty": "No logs yet",
+  "debugLogCopyButton": "Copy all",
+  "debugLogCopiedSnackbar": "Logs copied to clipboard",
+  "debugLogClearButton": "Clear",
+  "debugLogClearConfirmTitle": "Clear all debug logs?",
+  "debugLogClearConfirmContent": "This can't be undone. Copy or screenshot them first if you still need them.",
+  "debugLogRefreshTooltip": "Refresh",
+
   "settingsBlockedContactsTile": "Blocked contacts",
   "settingsBlockedContactsSubtitle": "Manage contacts you've blocked",
 

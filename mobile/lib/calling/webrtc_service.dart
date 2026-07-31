@@ -1,8 +1,9 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
+
+import '../debug_log.dart';
 
 /// Wraps flutter_webrtc for 1:1 voice calls. Media is DTLS-SRTP encrypted
 /// peer-to-peer, or via the TURN relay when direct P2P fails — the
@@ -60,7 +61,7 @@ class WebRTCService {
     final servers = <Map<String, dynamic>>[_stunServer];
     final base = serverUrl;
     if (base == null) {
-      debugPrint('WebRTC: buildIceServers: no serverUrl bound yet, STUN-only');
+      DebugLog.log('WebRTC: buildIceServers: no serverUrl bound yet, STUN-only');
       return servers;
     }
     try {
@@ -68,7 +69,7 @@ class WebRTCService {
           .get(Uri.parse('$base/turn_credentials'))
           .timeout(const Duration(seconds: 3));
       if (resp.statusCode != 200) {
-        debugPrint('WebRTC: /turn_credentials returned HTTP ${resp.statusCode} — '
+        DebugLog.log('WebRTC: /turn_credentials returned HTTP ${resp.statusCode} — '
             'proceeding STUN-only. Cross-region/restrictive-NAT calls are far '
             'more likely to fail without a TURN relay.');
         return servers;
@@ -79,10 +80,10 @@ class WebRTCService {
       // through, so just merge it in as-is.
       final data = jsonDecode(resp.body) as List<dynamic>;
       servers.addAll(data.cast<Map<String, dynamic>>());
-      debugPrint('WebRTC: /turn_credentials OK, merged ${data.length} ICE server '
+      DebugLog.log('WebRTC: /turn_credentials OK, merged ${data.length} ICE server '
           'entries (STUN+TURN) — urls: ${data.map((e) => (e as Map)['urls']).toList()}');
     } catch (e) {
-      debugPrint('WebRTC: /turn_credentials fetch failed ($e) — proceeding '
+      DebugLog.log('WebRTC: /turn_credentials fetch failed ($e) — proceeding '
           'STUN-only. Cross-region/restrictive-NAT calls are far more likely '
           'to fail without a TURN relay.');
       // TURN unavailable (not configured, network hiccup, backend on an
@@ -112,11 +113,11 @@ class WebRTCService {
       // The trailing empty candidate (end-of-candidates marker) has a null
       // `candidate` field — nothing useful to relay.
       if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
-      debugPrint('WebRTC: local ICE candidate type=${_candidateType(candidate.candidate)}');
+      DebugLog.log('WebRTC: local ICE candidate type=${_candidateType(candidate.candidate)}');
       onLocalIceCandidate?.call(candidate);
     };
     pc.onConnectionState = (state) {
-      debugPrint('WebRTC: peer connection state -> $state');
+      DebugLog.log('WebRTC: peer connection state -> $state');
       onConnectionState?.call(state);
     };
     // Separate from onConnectionState above — this is ICE's own state
@@ -124,8 +125,8 @@ class WebRTCService {
     // signal for "candidates were exchanged but nothing actually
     // connects," which is exactly what a TURN-relay-unreachable or
     // restrictive-firewall failure looks like.
-    pc.onIceConnectionState = (state) => debugPrint('WebRTC: ICE connection state -> $state');
-    pc.onIceGatheringState = (state) => debugPrint('WebRTC: ICE gathering state -> $state');
+    pc.onIceConnectionState = (state) => DebugLog.log('WebRTC: ICE connection state -> $state');
+    pc.onIceGatheringState = (state) => DebugLog.log('WebRTC: ICE gathering state -> $state');
     _pc = pc;
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
@@ -137,22 +138,42 @@ class WebRTCService {
   }
 
   /// Caller side: sets up the peer connection, mic, and returns the SDP
-  /// offer to send to the callee.
+  /// offer to send to the callee. Errors here (most commonly mic
+  /// permission denied, or getUserMedia failing for some device-specific
+  /// reason) are logged with the exact exception before being rethrown —
+  /// CallManager already catches and surfaces a generic error to the UI,
+  /// this is what lets the ACTUAL cause show up in Settings -> Debug logs
+  /// instead of just "connection failed".
   Future<Map<String, dynamic>> startCall() async {
-    await _createPeerConnection();
-    final offer = await _pc!.createOffer();
-    await _pc!.setLocalDescription(offer);
-    return offer.toMap();
+    DebugLog.log('WebRTC: startCall() — creating peer connection + local offer');
+    try {
+      await _createPeerConnection();
+      final offer = await _pc!.createOffer();
+      await _pc!.setLocalDescription(offer);
+      DebugLog.log('WebRTC: startCall() succeeded, offer ready');
+      return offer.toMap();
+    } catch (e, st) {
+      DebugLog.log('WebRTC: startCall() FAILED: ${e.runtimeType}: $e\n$st');
+      rethrow;
+    }
   }
 
   /// Callee side: given the caller's SDP offer, sets up the peer
-  /// connection, mic, and returns the SDP answer to send back.
+  /// connection, mic, and returns the SDP answer to send back. See
+  /// [startCall]'s docstring for the error-logging rationale.
   Future<Map<String, dynamic>> acceptCall(Map<String, dynamic> offer) async {
-    await _createPeerConnection();
-    await _setRemoteDescription(offer);
-    final answer = await _pc!.createAnswer();
-    await _pc!.setLocalDescription(answer);
-    return answer.toMap();
+    DebugLog.log('WebRTC: acceptCall() — creating peer connection + answer');
+    try {
+      await _createPeerConnection();
+      await _setRemoteDescription(offer);
+      final answer = await _pc!.createAnswer();
+      await _pc!.setLocalDescription(answer);
+      DebugLog.log('WebRTC: acceptCall() succeeded, answer ready');
+      return answer.toMap();
+    } catch (e, st) {
+      DebugLog.log('WebRTC: acceptCall() FAILED: ${e.runtimeType}: $e\n$st');
+      rethrow;
+    }
   }
 
   /// Caller side: applies the callee's SDP answer once it arrives.
@@ -181,6 +202,11 @@ class WebRTCService {
       payload['sdpMid'] as String?,
       payload['sdpMLineIndex'] as int?,
     );
+    // As important as logging LOCAL candidate types (see
+    // _createPeerConnection) — if the REMOTE side never sends a relay
+    // candidate either, that's the other half of "TURN never actually
+    // got used" for this call.
+    DebugLog.log('WebRTC: remote ICE candidate type=${_candidateType(candidate.candidate)}');
     if (_pc == null || !_remoteDescriptionSet) {
       _pendingRemoteCandidates.add(candidate);
       return;

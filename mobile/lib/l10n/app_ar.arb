@@ -102,6 +102,17 @@
   "settingsVoiceRetentionDays": "{days} أيام",
   "@settingsVoiceRetentionDays": {"placeholders": {"days": {"type": "int"}}},
 
+  "settingsDebugLogsTile": "سجلات التصحيح",
+  "settingsDebugLogsSubtitle": "سجلات تقنية لتشخيص مشاكل الاتصال أو المكالمات",
+  "debugLogTitle": "سجلات التصحيح",
+  "debugLogEmpty": "لا توجد سجلات بعد",
+  "debugLogCopyButton": "نسخ الكل",
+  "debugLogCopiedSnackbar": "تم نسخ السجلات إلى الحافظة",
+  "debugLogClearButton": "مسح",
+  "debugLogClearConfirmTitle": "مسح جميع سجلات التصحيح؟",
+  "debugLogClearConfirmContent": "لا يمكن التراجع عن هذا. انسخها أو التقط لقطة شاشة أولاً إذا كنت لا تزال بحاجة إليها.",
+  "debugLogRefreshTooltip": "تحديث",
+
   "settingsBlockedContactsTile": "جهات الاتصال المحظورة",
   "settingsBlockedContactsSubtitle": "إدارة جهات الاتصال التي حظرتها",
 

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../calling/webrtc_service.dart';
+import '../debug_log.dart';
 import '../network/relay_client.dart';
 
 enum CallStatus {
@@ -57,10 +58,12 @@ class CallManager extends ChangeNotifier {
   Future<void> startCall(String peer) async {
     if (status != CallStatus.idle) return;
     if (isBlocked?.call(peer) ?? false) {
+      DebugLog.log('CallManager: startCall($peer) refused — contact is blocked');
       lastError = 'Cannot call a blocked contact — unblock them first';
       notifyListeners();
       return;
     }
+    DebugLog.log('CallManager: startCall($peer)');
     peerId = peer;
     status = CallStatus.outgoingRinging;
     lastError = null;
@@ -68,7 +71,9 @@ class CallManager extends ChangeNotifier {
     try {
       final offer = await _webrtc.startCall();
       _relay?.sendSignal(peer, 'offer', offer);
+      DebugLog.log('CallManager: offer sent to $peer');
     } catch (e) {
+      DebugLog.log('CallManager: startCall($peer) FAILED: $e');
       lastError = e.toString();
       await _reset(notifyPeer: true);
     }
@@ -80,12 +85,15 @@ class CallManager extends ChangeNotifier {
     if (offer == null || peer == null || status != CallStatus.incomingRinging) {
       return;
     }
+    DebugLog.log('CallManager: acceptCall() for $peer');
     status = CallStatus.connecting;
     notifyListeners();
     try {
       final answer = await _webrtc.acceptCall(offer);
       _relay?.sendSignal(peer, 'answer', answer);
+      DebugLog.log('CallManager: answer sent to $peer');
     } catch (e) {
+      DebugLog.log('CallManager: acceptCall() for $peer FAILED: $e');
       lastError = e.toString();
       await _reset(notifyPeer: true);
     }
@@ -107,6 +115,7 @@ class CallManager extends ChangeNotifier {
     switch (type) {
       case 'offer':
         if (isBlocked?.call(from) ?? false) {
+          DebugLog.log('CallManager: incoming offer from $from dropped — blocked');
           // Dropped silently — no hangup, no signal back at all — so this
           // looks identical to "recipient offline" from the caller's side
           // (their UI just rings out to nothing) rather than a "busy"
@@ -115,16 +124,19 @@ class CallManager extends ChangeNotifier {
           return;
         }
         if (status != CallStatus.idle) {
+          DebugLog.log('CallManager: incoming offer from $from while busy ($status) — sending hangup/busy');
           // Already on a call (or ringing) — tell them we're busy.
           _relay?.sendSignal(from, 'hangup', {});
           return;
         }
+        DebugLog.log('CallManager: incoming offer from $from');
         peerId = from;
         _pendingOffer = payload;
         status = CallStatus.incomingRinging;
         notifyListeners();
       case 'answer':
         if (peerId != from || status != CallStatus.outgoingRinging) return;
+        DebugLog.log('CallManager: answer received from $from');
         status = CallStatus.connecting;
         notifyListeners();
         await _webrtc.handleAnswer(payload);
@@ -133,6 +145,7 @@ class CallManager extends ChangeNotifier {
         await _webrtc.addRemoteIceCandidate(payload);
       case 'hangup':
         if (peerId != from) return;
+        DebugLog.log('CallManager: hangup received from $from (status was $status)');
         await _reset(notifyPeer: false);
     }
   }
@@ -150,12 +163,22 @@ class CallManager extends ChangeNotifier {
     switch (state) {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
         if (status == CallStatus.active) return;
+        DebugLog.log('CallManager: call with $peerId is now ACTIVE');
         status = CallStatus.active;
         _connectedAt = DateTime.now();
         _ticker?.cancel();
         _ticker = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
         notifyListeners();
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+        // This is THE failure this whole logging effort exists to catch —
+        // both sides exchanged signaling successfully (offer/answer/ICE
+        // all relayed, per test_call_signaling.py) but the peer
+        // connection itself never came up. Check Settings -> Debug logs'
+        // "ICE connection state"/"local ICE candidate type"/"remote ICE
+        // candidate type" lines from this same call for why (most likely:
+        // neither side ever gathered/received a `relay` candidate, i.e.
+        // TURN never actually got used).
+        DebugLog.log('CallManager: call with $peerId FAILED (peer connection state = failed)');
         lastError = 'Connection failed';
         unawaited(_reset(notifyPeer: true));
       case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
@@ -169,6 +192,10 @@ class CallManager extends ChangeNotifier {
   Future<void> _reset({required bool notifyPeer}) async {
     final peer = peerId;
     final wasIdle = status == CallStatus.idle;
+    if (!wasIdle) {
+      DebugLog.log('CallManager: ending call with $peer '
+          '(was $status, elapsed=${elapsed.inSeconds}s, notifyPeer=$notifyPeer)');
+    }
     if (notifyPeer && peer != null && !wasIdle) {
       _relay?.sendSignal(peer, 'hangup', {});
     }

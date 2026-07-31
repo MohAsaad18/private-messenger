@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../theme/locale_controller.dart';
 import '../theme/theme_mode_controller.dart';
 import 'blocked_contacts_screen.dart';
+import 'debug_log_screen.dart';
 import 'recovery_phrase_screen.dart';
 
 /// Manual light/dark override, persisted via [ThemeModeController]. The
@@ -216,6 +217,26 @@ class SettingsScreen extends StatelessWidget {
               subtitle: Text(loc.settingsResetEncryptionSubtitle),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _resetEncryption(context),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.divider),
+            ),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: Icon(Icons.bug_report_outlined, color: c.primary),
+              title: Text(loc.settingsDebugLogsTile),
+              subtitle: Text(loc.settingsDebugLogsSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DebugLogScreen()),
+              ),
             ),
           ),
         ],

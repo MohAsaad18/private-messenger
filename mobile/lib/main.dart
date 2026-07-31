@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'calling/webrtc_service.dart';
+import 'debug_log.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'notifications/push_notification_service.dart';
 import 'state/app_state.dart';
@@ -24,6 +25,11 @@ import 'ui/setup_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Settings -> Debug logs reads from this — initialized first so
+  // nothing logged during the rest of startup (Firebase init, etc.) is
+  // missed. Best-effort: DebugLog.log() still works (in-memory only) even
+  // if this fails.
+  await DebugLog.init();
 
   final secureStore = SecureStore();
   final callManager = CallManager(WebRTCService());
