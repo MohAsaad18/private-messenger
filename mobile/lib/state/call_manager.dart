@@ -25,6 +25,7 @@ class CallManager extends ChangeNotifier {
   CallManager(this._webrtc) {
     _webrtc.onLocalIceCandidate = _sendLocalIceCandidate;
     _webrtc.onConnectionState = _onPeerConnectionState;
+    _webrtc.onIceConnectionState = _onIceConnectionState;
   }
 
   final WebRTCService _webrtc;
@@ -159,34 +160,70 @@ class CallManager extends ChangeNotifier {
     });
   }
 
+  /// Aggregate peer connection state — see WebRTCService.onConnectionState
+  /// vs onIceConnectionState's docstrings for why BOTH this and
+  /// [_onIceConnectionState] below independently drive the exact same
+  /// [_markActive]/[_markFailed] transitions rather than picking one:
+  /// on some devices this aggregate callback doesn't fire reliably even
+  /// once ICE has actually connected (the "in-call screen frozen on
+  /// Connecting forever despite the call actually working" bug) — ICE's
+  /// own state is the more fundamental, more reliably-implemented signal,
+  /// so it's treated as equally authoritative, not a fallback.
   void _onPeerConnectionState(RTCPeerConnectionState state) {
     switch (state) {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
-        if (status == CallStatus.active) return;
-        DebugLog.log('CallManager: call with $peerId is now ACTIVE');
-        status = CallStatus.active;
-        _connectedAt = DateTime.now();
-        _ticker?.cancel();
-        _ticker = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
-        notifyListeners();
+        _markActive('peer connection state = connected');
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
-        // This is THE failure this whole logging effort exists to catch —
-        // both sides exchanged signaling successfully (offer/answer/ICE
-        // all relayed, per test_call_signaling.py) but the peer
-        // connection itself never came up. Check Settings -> Debug logs'
-        // "ICE connection state"/"local ICE candidate type"/"remote ICE
-        // candidate type" lines from this same call for why (most likely:
-        // neither side ever gathered/received a `relay` candidate, i.e.
-        // TURN never actually got used).
-        DebugLog.log('CallManager: call with $peerId FAILED (peer connection state = failed)');
-        lastError = 'Connection failed';
-        unawaited(_reset(notifyPeer: true));
+        _markFailed('peer connection state = failed');
       case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
       case RTCPeerConnectionState.RTCPeerConnectionStateClosed:
       case RTCPeerConnectionState.RTCPeerConnectionStateNew:
       case RTCPeerConnectionState.RTCPeerConnectionStateConnecting:
         break;
     }
+  }
+
+  /// ICE's own connection state — a distinct state machine from the
+  /// aggregate one above (RTCIceConnectionState, not RTCPeerConnectionState
+  /// — see package:webrtc_interface). See [_onPeerConnectionState]'s
+  /// docstring for why this independently drives the same transitions.
+  void _onIceConnectionState(RTCIceConnectionState state) {
+    switch (state) {
+      case RTCIceConnectionState.RTCIceConnectionStateConnected:
+      case RTCIceConnectionState.RTCIceConnectionStateCompleted:
+        _markActive('ICE connection state = $state');
+      case RTCIceConnectionState.RTCIceConnectionStateFailed:
+        _markFailed('ICE connection state = failed');
+      case RTCIceConnectionState.RTCIceConnectionStateNew:
+      case RTCIceConnectionState.RTCIceConnectionStateChecking:
+      case RTCIceConnectionState.RTCIceConnectionStateDisconnected:
+      case RTCIceConnectionState.RTCIceConnectionStateClosed:
+      case RTCIceConnectionState.RTCIceConnectionStateCount:
+        break;
+    }
+  }
+
+  void _markActive(String reason) {
+    if (status == CallStatus.active) return; // already active — the other signal got there first
+    DebugLog.log('CallManager: call with $peerId is now ACTIVE ($reason)');
+    status = CallStatus.active;
+    _connectedAt = DateTime.now();
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
+    notifyListeners();
+  }
+
+  void _markFailed(String reason) {
+    if (status == CallStatus.idle) return; // already torn down — the other signal got there first
+    // This is THE failure Settings -> Debug logs exists to catch — both
+    // sides exchanged signaling successfully (offer/answer/ICE all
+    // relayed, per test_call_signaling.py) but the connection itself
+    // never came up. Check this same call's "local/remote ICE candidate
+    // type" lines for why (most likely: neither side ever gathered/
+    // received a `relay` candidate, i.e. TURN never actually got used).
+    DebugLog.log('CallManager: call with $peerId FAILED ($reason)');
+    lastError = 'Connection failed';
+    unawaited(_reset(notifyPeer: true));
   }
 
   Future<void> _reset({required bool notifyPeer}) async {

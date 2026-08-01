@@ -49,8 +49,21 @@ class WebRTCService {
   void Function(RTCIceCandidate candidate)? onLocalIceCandidate;
 
   /// Fires on connection state changes (new/connecting/connected/failed/
-  /// disconnected/closed).
+  /// disconnected/closed). This is the AGGREGATE peer connection state —
+  /// see [onIceConnectionState]'s docstring for why CallManager listens
+  /// to both rather than relying on this alone.
   void Function(RTCPeerConnectionState state)? onConnectionState;
+
+  /// Fires on ICE connection state changes specifically — a distinct
+  /// state machine from [onConnectionState] above, not just a more
+  /// detailed view of the same thing (see RTCIceConnectionState vs
+  /// RTCPeerConnectionState in package:webrtc_interface). CallManager
+  /// treats THIS as the authoritative "is the call actually connected"
+  /// signal: on some devices the aggregate connectionState callback
+  /// above doesn't fire reliably even once ICE has fully connected,
+  /// which is exactly the "in-call screen frozen on Connecting forever
+  /// despite the call actually working" bug this fixes.
+  void Function(RTCIceConnectionState state)? onIceConnectionState;
 
   bool get hasActivePeerConnection => _pc != null;
 
@@ -124,8 +137,13 @@ class WebRTCService {
     // machine (checking/connected/failed/disconnected), the most direct
     // signal for "candidates were exchanged but nothing actually
     // connects," which is exactly what a TURN-relay-unreachable or
-    // restrictive-firewall failure looks like.
-    pc.onIceConnectionState = (state) => DebugLog.log('WebRTC: ICE connection state -> $state');
+    // restrictive-firewall failure looks like. Also now the authoritative
+    // signal CallManager acts on (see onIceConnectionState's docstring
+    // above) — not just logged anymore.
+    pc.onIceConnectionState = (state) {
+      DebugLog.log('WebRTC: ICE connection state -> $state');
+      onIceConnectionState?.call(state);
+    };
     pc.onIceGatheringState = (state) => DebugLog.log('WebRTC: ICE gathering state -> $state');
     _pc = pc;
     _remoteDescriptionSet = false;
