@@ -24,7 +24,9 @@ void main() {
     final service = WebRTCService();
     final servers = await service.buildIceServers();
     expect(servers, hasLength(1));
-    expect(servers.single['urls'], contains('stun:'));
+    final urls = servers.single['urls'] as List;
+    expect(urls, isNotEmpty);
+    expect(urls, everyElement((u) => (u as String).startsWith('stun:')));
   });
 
   test('Google STUN is always present, plus whatever TURN the backend has',
@@ -32,9 +34,11 @@ void main() {
     final service = WebRTCService()..serverUrl = httpBase;
     final servers = await service.buildIceServers();
 
-    // The STUN floor this class adds itself, regardless of TURN config.
+    // The STUN floor this class adds itself, regardless of TURN config —
+    // several Google STUN servers now, not just one (see webrtc_service.dart).
     final stun = servers.firstWhere(
-      (s) => s['urls'] == 'stun:stun.google.com:19302',
+      (s) => s['urls'] is List &&
+          (s['urls'] as List).contains('stun:stun.google.com:19302'),
       orElse: () => <String, dynamic>{},
     );
     expect(stun, isNotEmpty, reason: 'Google STUN must always be present');
@@ -66,6 +70,8 @@ void main() {
     final service = WebRTCService()..serverUrl = 'http://127.0.0.1:1';
     final servers = await service.buildIceServers();
     expect(servers, hasLength(1));
-    expect(servers.single['urls'], contains('stun:'));
+    final urls = servers.single['urls'] as List;
+    expect(urls, isNotEmpty);
+    expect(urls, everyElement((u) => (u as String).startsWith('stun:')));
   });
 }

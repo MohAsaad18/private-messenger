@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -10,19 +11,37 @@ import '../debug_log.dart';
 /// backend only ever sees SDP/ICE signaling over /ws/signaling, never
 /// audio, regardless of which path the media ends up taking.
 ///
-/// STUN is Google's public server, always included as a floor. TURN comes
-/// from Metered.ca — the backend's /turn_credentials proxies Metered's API
-/// (METERED_API_KEY stays server-side, never in this app) and returns a
-/// ready-to-use list of ICE server entries, which get merged in here as-is.
-/// If the backend has no TURN configured, or the fetch fails for any
-/// reason, calls still work STUN-only — TURN is additive, never a hard
-/// dependency.
+/// STUN is a fixed floor of Google's public servers (several, for
+/// redundancy — see [_stunServers]), always included regardless of TURN.
+/// TURN comes from Metered.ca — the backend's /turn_credentials proxies
+/// Metered's API (METERED_API_KEY stays server-side, never in this app)
+/// and returns a ready-to-use list of ICE server entries, which get merged
+/// in here as-is. If the backend has no TURN configured, or the fetch
+/// fails for any reason, calls still work STUN-only — TURN is additive,
+/// never a hard dependency.
+///
+/// Note on STUN vs TURN, since it matters for diagnosing failures: STUN
+/// only helps a peer discover its own public-facing address for direct
+/// P2P; it cannot substitute for TURN when a relay is actually required
+/// (symmetric NAT / restrictive firewall on either end). More STUN
+/// servers add resilience if Google's happens to be unreachable, but they
+/// cannot fix a TURN-relay-specific failure — see [_logIceFailureDiagnostics]
+/// for what actually distinguishes "TURN never got used" from other
+/// causes when a call fails.
 ///
 /// This class has no idea signaling exists: it hands SDP/ICE data OUT via
 /// callbacks and takes it IN via method calls. CallManager (lib/state/
 /// call_manager.dart) is what actually talks to RelayClient.
 class WebRTCService {
-  static const _stunServer = {'urls': 'stun:stun.google.com:19302'};
+  static const _stunServers = [
+    {
+      'urls': [
+        'stun:stun.google.com:19302',
+        'stun:stun1.l.google.com:19302',
+        'stun:stun2.l.google.com:19302',
+      ],
+    },
+  ];
 
   // Unified Plan: audio-only falls out of only ever adding an audio track,
   // no video track and no video transceiver — no special SDP constraints
@@ -43,6 +62,12 @@ class WebRTCService {
   MediaStream? _localStream;
   bool _remoteDescriptionSet = false;
   final List<RTCIceCandidate> _pendingRemoteCandidates = [];
+
+  /// Whether a `relay`-typed candidate has been seen on each side this
+  /// call — the closest honest substitute this library allows for "did
+  /// TURN actually get used." See [_logIceFailureDiagnostics].
+  bool _localRelaySeen = false;
+  bool _remoteRelaySeen = false;
 
   /// Fires for each local ICE candidate as it's discovered; the caller
   /// forwards these to the remote peer over /ws/signaling.
@@ -71,7 +96,7 @@ class WebRTCService {
   /// independently testable: it's a pure HTTP+JSON unit with no native
   /// WebRTC involved, unlike the rest of this class.
   Future<List<Map<String, dynamic>>> buildIceServers() async {
-    final servers = <Map<String, dynamic>>[_stunServer];
+    final servers = <Map<String, dynamic>>[..._stunServers];
     final base = serverUrl;
     if (base == null) {
       DebugLog.log('WebRTC: buildIceServers: no serverUrl bound yet, STUN-only');
@@ -119,6 +144,60 @@ class WebRTCService {
     return match?.group(1) ?? 'unknown';
   }
 
+  /// Runs once, right when ICE first reports `failed`. flutter_webrtc /
+  /// webrtc_interface (checked at 1.5.2 / 1.5.1, the latest available
+  /// versions of both as of this writing) expose no equivalent of the
+  /// browser's `onicecandidateerror` — there is no numeric ICE error code
+  /// to log, full stop. This is the honest, available substitute:
+  ///
+  /// 1. A verdict built from candidate types already tracked above —
+  ///    definitively answers "did TURN ever get used by either side,"
+  ///    which is what actually distinguishes a TURN-relay failure (the
+  ///    most likely cause of a clean Checking -> Failed transition across
+  ///    two distant networks) from other causes.
+  /// 2. A raw dump of candidate-pair/candidate stats via getStats() —
+  ///    the standard WebRTC stats API, which IS available here — for
+  ///    anything the verdict above doesn't explain.
+  Future<void> _logIceFailureDiagnostics() async {
+    final String verdict;
+    if (!_localRelaySeen && !_remoteRelaySeen) {
+      verdict = 'neither side ever gathered/received a relay candidate — '
+          'TURN was never in play at all for this call (check the '
+          '/turn_credentials fetch log above, and whether the TURN host '
+          'is reachable from both networks)';
+    } else if (!_localRelaySeen) {
+      verdict = 'we never gathered a relay candidate ourselves — our own '
+          'network likely cannot reach the TURN server';
+    } else if (!_remoteRelaySeen) {
+      verdict = 'the remote peer never sent us a relay candidate — their '
+          'network likely cannot reach the TURN server (or their '
+          '/turn_credentials fetch failed)';
+    } else {
+      verdict = 'both sides had a relay candidate available, but the call '
+          'still failed — the TURN server itself likely rejected or '
+          'dropped the relayed traffic (check Metered.ca dashboard/quota), '
+          'or both ends are behind a restriction relay could not bridge';
+    }
+    DebugLog.log('WebRTC: ICE FAILED — no numeric error code is available '
+        'from this library, verdict from candidate types instead: $verdict '
+        '(localRelaySeen=$_localRelaySeen, remoteRelaySeen=$_remoteRelaySeen)');
+
+    final pc = _pc;
+    if (pc == null) return;
+    try {
+      final stats = await pc.getStats();
+      for (final report in stats) {
+        if (report.type == 'candidate-pair' ||
+            report.type == 'local-candidate' ||
+            report.type == 'remote-candidate') {
+          DebugLog.log('WebRTC: stats[${report.type}] ${report.values}');
+        }
+      }
+    } catch (e) {
+      DebugLog.log('WebRTC: getStats() dump failed: $e');
+    }
+  }
+
   Future<void> _createPeerConnection() async {
     final iceServers = await buildIceServers();
     final pc = await createPeerConnection({'iceServers': iceServers});
@@ -126,7 +205,9 @@ class WebRTCService {
       // The trailing empty candidate (end-of-candidates marker) has a null
       // `candidate` field — nothing useful to relay.
       if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
-      DebugLog.log('WebRTC: local ICE candidate type=${_candidateType(candidate.candidate)}');
+      final type = _candidateType(candidate.candidate);
+      if (type == 'relay') _localRelaySeen = true;
+      DebugLog.log('WebRTC: local ICE candidate type=$type');
       onLocalIceCandidate?.call(candidate);
     };
     pc.onConnectionState = (state) {
@@ -142,12 +223,17 @@ class WebRTCService {
     // above) — not just logged anymore.
     pc.onIceConnectionState = (state) {
       DebugLog.log('WebRTC: ICE connection state -> $state');
+      if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        unawaited(_logIceFailureDiagnostics());
+      }
       onIceConnectionState?.call(state);
     };
     pc.onIceGatheringState = (state) => DebugLog.log('WebRTC: ICE gathering state -> $state');
     _pc = pc;
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
+    _localRelaySeen = false;
+    _remoteRelaySeen = false;
 
     _localStream = await mediaDevices.getUserMedia(_mediaConstraints);
     for (final track in _localStream!.getAudioTracks()) {
@@ -224,7 +310,9 @@ class WebRTCService {
     // _createPeerConnection) — if the REMOTE side never sends a relay
     // candidate either, that's the other half of "TURN never actually
     // got used" for this call.
-    DebugLog.log('WebRTC: remote ICE candidate type=${_candidateType(candidate.candidate)}');
+    final remoteType = _candidateType(candidate.candidate);
+    if (remoteType == 'relay') _remoteRelaySeen = true;
+    DebugLog.log('WebRTC: remote ICE candidate type=$remoteType');
     if (_pc == null || !_remoteDescriptionSet) {
       _pendingRemoteCandidates.add(candidate);
       return;
