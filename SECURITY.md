@@ -1,186 +1,146 @@
-# Security Review — Phase 4
+# Security
 
-Scope: verify, against a real running session (not just a code
-read-through), that the backend relay never has access to plaintext
-message content, decrypted receipt data, or private key material — in
-its logs, its in-memory state, or anything it writes to disk. This is
-architecture.md's privacy principle #1 and #2 made testable.
+Amaan is built so that the backend server is a blind relay: it moves
+encrypted bytes between devices and cannot read them. This document
+explains what that means concretely, what the server does and doesn't
+see, and where the current limitations are — written for anyone
+deciding whether to trust this app, not just contributors.
 
-**Update (Phase 6, same day):** the backend migrated from in-memory
-dicts to Postgres + Redis (see README's "Phase 6 — production
-deployment" section). `backend/security_review.py` was rewritten
-accordingly — it now drives the live server over real HTTP/WebSocket
-connections (like `test_relay.py` does) and inspects Postgres directly
-for the two tables that replaced `public_keys`/`offline_queue`, rather
-than using an in-process TestClient against module-level dicts (that
-combination fought Windows' async internals in ways not worth chasing —
-see the script's own docstring). Re-run: **8/8 checks pass** against the
-new storage layer; the findings below (no plaintext/key material
-anywhere) still hold, just verified against the new architecture instead
-of the old one. The specific mechanism described immediately below (in-
-process TestClient reading module dicts) is now historical — kept for
-the narrative, not as current instructions to reproduce.
+For the reproducible audit that backs the claims below (live server
+inspection, not just a code read-through), see
+[docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md). For the full threat
+model and architecture, see [architecture.md](architecture.md).
 
-Reviewed 2026-07-25 against the codebase as of this commit. Two
-independent checks were run, both reproducible:
+## How the encryption works
 
-1. **In-process audit** (`backend/security_review.py`) — runs the FastAPI
-   app in-process via Starlette's `TestClient` and, after exercising
-   `/register_keys`, `/prekey_bundle`, `/ws/relay`, and `/ws/signaling`,
-   reads the server's actual module-level state (`public_keys`,
-   `offline_queue`, `connected_devices`) directly as Python objects. This
-   is stronger than log-grepping: it inspects what the process actually
-   retains, not just what it printed.
-2. **Live end-to-end run** — a real backend (`uvicorn`, fresh process,
-   stdout captured to a log file) exercised by the real mobile Signal
-   Protocol test suite (`test/e2e/signal_round_trip_test.dart`), which
-   performs genuine X3DH + Double Ratchet encryption through the live
-   relay. The captured log was then grepped for every plaintext string
-   used in that test.
+**Text messages (1:1)** use the [Signal
+Protocol](https://signal.org/docs/) via `libsignal_protocol_dart`: X3DH
+for the initial key exchange, then the Double Ratchet for every message
+after that. Every message gets a new encryption key derived from the
+previous one — compromising one message's key doesn't expose the rest of
+the conversation (forward secrecy), and the ratchet also recovers if a
+single key is ever compromised (post-compromise security/break-in
+recovery).
 
-No debug code was added to `app/main.py` for this review — the in-process
-script only reads state that already exists.
+**Group messages** use Signal's Sender Keys protocol: each member has
+their own sending key, distributed 1:1 (via the same Double Ratchet
+above) to every other member. When someone is removed from a group,
+every remaining member rotates to a new sender key and redistributes it
+— the removed member's old key cannot decrypt anything sent afterward.
 
-## Results
+**Delivery/read receipts** are Signal-encrypted exactly like a normal
+chat message and relayed the same way — the server cannot distinguish a
+receipt from a message, let alone see which specific message was read.
 
-### 1. In-process audit — 9/9 checks passed
+**Voice calls** use WebRTC with DTLS-SRTP, which encrypts call audio by
+default, peer-to-peer whenever possible. When a direct connection isn't
+possible (restrictive NAT/firewall on either end), a TURN server relays
+the already-encrypted media — it forwards SRTP packets, it does not and
+cannot decrypt them. The backend's only role in a call is relaying the
+SDP offer/answer and ICE candidates needed to set the connection up —
+never the audio itself.
 
-```
-[PASS] register_keys: stored bundle exists in memory
-[PASS] register_keys: stored fields are exactly the public-key-shaped model fields
-[PASS] register_keys: no field name suggests private key material
-[PASS] relay: delivered ciphertext is byte-identical to what was sent (never re-encoded, parsed, or transformed)
-[PASS] offline_queue: message was queued
-[PASS] offline_queue: queued entry is exactly {from, ciphertext} - verbatim blob, no added metadata, no plaintext derivation
-[PASS] connected_devices: values are live WebSocket objects, never message content
-[PASS] connected_devices: repr contains no ciphertext/plaintext content
-[PASS] signaling: SDP payload relayed byte-identical, not parsed for content
-```
+**Media & profile photos** (images, voice messages, profile pictures)
+are encrypted client-side with a random per-file AES-256-GCM key before
+upload. The encrypted blob sits on the server; the key travels to the
+recipient only through the already Signal-encrypted 1:1 channel (or, for
+a profile photo fetched via the public profile endpoint, alongside the
+encrypted blob itself — see "Public profile endpoint" below for what
+that trade-off means).
 
-Reproduce: `cd backend; .venv\Scripts\pip install -r requirements.txt`
-(pulls in `httpx`, added as a test-only dependency for this script — the
-running server itself never imports it), then
-`.venv\Scripts\python security_review.py`.
+**Local storage**: the on-device message/session database is encrypted
+at rest with SQLCipher. Long-term private key material (your Signal
+identity key, the database encryption key) is stored in the OS
+keystore — Android Keystore / iOS Keychain — never in a plain file.
 
-### 2. Live e2e run — clean
+## What the server sees
 
-All three real Signal Protocol tests passed against the live relay
-(`X3DH + Double Ratchet round trip`, `offline delivery`, `protocol state
-survives a restart`). The full captured server log is reproduced below,
-followed by a grep for every plaintext string the test sends
-(`"hello bob — X3DH says hi"`, `"hi alice — ratchet turning"`,
-`"sent while you were away"`, `"before restart"`, `"delivered after
-restart"`, `"ratchet survived the restart"`, etc.) — **zero matches**.
+- **Ciphertext only**, for messages, receipts, and call signaling — it
+  relays opaque encrypted blobs it cannot decrypt, by construction (see
+  the audit for a live verification of this, not just a claim).
+- **Your user ID** — a randomly generated 20-character token created on
+  first launch, never a phone number, email, or chosen handle. There is
+  no directory or search endpoint; the only way to reach someone is to
+  already know their ID.
+- **Connection metadata** — which user IDs are online and, briefly,
+  their IP address and connection timing, the same way any WebSocket
+  server sees this for any client. This is standard server access-log
+  behavior, not something this app adds on top, but it's still real
+  metadata — see "Known limitations" below.
+- **Encrypted blobs for media/profile photos**, plus their (opaque,
+  unguessable) storage IDs — never the decrypted content.
+- **A public profile record, if you choose to publish one** — see below.
 
-```
-INFO:     Started server process [7416]
-INFO:     Waiting for application startup.
-INFO:     Application startup complete.
-INFO:     Uvicorn running on http://0.0.0.0:8765 (Press CTRL+C to quit)
-INFO:     127.0.0.1:52303 - "POST /register_keys HTTP/1.1" 200 OK
-INFO:     ('127.0.0.1', 52304) - "WebSocket /ws/relay/alice-1784922102217" [accepted]
-INFO:     connection open
-INFO:     127.0.0.1:52306 - "POST /register_keys HTTP/1.1" 200 OK
-INFO:     ('127.0.0.1', 52307) - "WebSocket /ws/relay/bob-1784922102217" [accepted]
-INFO:     connection open
-INFO:     127.0.0.1:52308 - "GET /prekey_bundle/bob-1784922102217 HTTP/1.1" 200 OK
-INFO:     connection closed
-INFO:     connection closed
-... (repeats for the offline-delivery and restart-persistence tests) ...
-```
+## What the server never sees
 
-Every line the server ever emits is either a startup banner or an access
-log of the shape `<ip> - "<METHOD> <path> HTTP/1.1" <status>` /
-`WebSocket <path> [accepted]` / `connection open|closed`. None of it is,
-or derives from, message content.
+- Message or receipt plaintext, under any circumstance.
+- Call audio, at any point in the call — TURN relays encrypted packets,
+  it never has the keys to decrypt them.
+- Private keys — your Signal identity key and local database key never
+  leave your device.
+- Contact nicknames, notes, or block lists — these are stored locally
+  only and never transmitted anywhere.
+- Your recovery phrase — it's generated and shown on-device only, never
+  sent to the server (see "Backup" below).
 
-### 3. Disk — no files written by the server
+## Public profile endpoint — a deliberate trade-off
 
-Snapshotted `backend/` (excluding `.venv`) before and after the entire
-session above. The only new file was `security_review.py` itself — the
-review script — which I authored; the server process created nothing.
-This matches the code: `main.py` has no `open()`, no logging handler
-pointed at a file, and no database — `public_keys`, `offline_queue`, and
-`connected_devices` are plain in-memory Python `dict`s (see "Notes on
-current architecture" below).
+Unlike everything else in this app, `GET/PUT /profile/{user_id}` is an
+intentionally unauthenticated, public endpoint: anyone who knows (or
+guesses) a user ID can fetch that profile's display name, bio, encrypted
+photo blob (plus its decryption key/nonce, stored alongside it so any
+viewer can render it), and approximate last-seen time. This exists so
+contacts can see each other's profile without both being online
+simultaneously, at the cost of the profile itself not being end-to-end
+confidential the way messages are — anyone with the ID can read it, not
+just people you've exchanged messages with. Publishing a profile is
+opt-in (nothing is pushed to the backend until you explicitly edit your
+profile); if you don't want this trade-off, simply don't fill in a
+display name/bio/photo.
 
-### 4. Private key material — never leaves the client by construction
+## Known limitations
 
-Code-path confirmation (`mobile/lib/crypto/signal_service.dart`,
-`uploadPrekeyBundle`): the only network call that sends key material
-sends exactly `_identityKeyPair.getPublicKey().serialize()` — the public
-half. The private key is written only to `SecureStore`
-(Keychain/Keystore), never to `http.post`, never to the relay socket.
-`backend/app/main.py`'s `PrekeyBundle` pydantic model has no field that
-could hold a private key even if a client tried to send one — there's
-nowhere to put it. The TURN credential endpoint follows the same shape:
-`TURN_SECRET` itself never leaves the process; only a derived, expiring
-HMAC (`base64(HMAC-SHA1(secret, "<expiry>:<id>"))`) is returned, per the
-standard TURN REST API convention.
+- **No safety-number / key-verification UI yet.** The app trusts a
+  contact's identity key on first use (trust-on-first-use, the same
+  model Signal launched with) but doesn't yet show a way to manually
+  verify that key out-of-band. A changed identity key is currently
+  accepted silently rather than flagged for confirmation. This is the
+  single biggest gap versus a mature Signal-Protocol client and is worth
+  weighing if you're relying on this for a threat model that includes
+  active MITM attempts.
+- **No server-side backup — by design, but worth understanding.** The
+  only way to recover your identity on a new device is a 39-word
+  recovery phrase generated locally and shown once in Settings. There is
+  no server-side key escrow (that would defeat E2E encryption). If you
+  lose both your device and your recovery phrase, your identity and
+  message history are unrecoverable — not by us, not by anyone.
+  Restoring from the phrase recovers your address/identity so people can
+  still reach you; it does **not** recover message history, which only
+  ever existed on the original device.
+- **Connection metadata in server logs.** If the operator running a
+  backend instance persists stdout/access logs rather than discarding
+  them, those logs contain user-ID/IP/timestamp records for every
+  connection. This app doesn't write such logs to disk itself, but a
+  deployer who redirects server output to a file would be retaining
+  communication metadata (who connected when) even though message
+  content stays opaque. See docs/SECURITY_AUDIT.md's finding on this for
+  the full detail and mitigation (disable access logging, or keep
+  retention short and access-controlled).
+- **No multi-device support.** One identity lives on one device at a
+  time; there's no secondary-device linking flow yet.
+- **Group membership-change metadata.** Adding/removing a group member
+  fans out individual 1:1 control messages to every other member — the
+  server can observe the *number* and *timing* of those control messages
+  (though not their content), which weakly signals group-size/activity
+  even though it can't read what changed.
+- **Blocking is client-side.** Blocking a contact silently drops their
+  messages/calls locally; it does not (and cannot, without server
+  awareness of your contact list) revoke their ability to see whether
+  you're online, since presence is server-tracked, not contact-scoped.
 
-## Finding: user ids and connection metadata do appear in access logs
+## Reporting a vulnerability
 
-Not a plaintext-content leak, but worth stating plainly:
-`uvicorn`'s default access logging prints each connecting user id (as
-part of the WebSocket path, e.g. `/ws/relay/alice-172...`) and the
-client's IP address and connection timing to stdout. This is ordinary
-HTTP/WS server behavior, not something this app added — but it's in
-tension with architecture.md's "no permanent who-talked-to-whom log"
-principle if that stdout is ever redirected to a persistent log file in
-production. Today nothing redirects it (see §3 — no file is written), so
-there is no persistent copy, but this is a deployment-time decision, not
-a code guarantee.
-
-**Recommendation:** if/when this is deployed for real, either run
-uvicorn with access logging disabled (`--no-access-log`) and rely on
-coarser reverse-proxy metrics, or ensure log retention is short and the
-log store itself is access-controlled. User ids are unguessable random
-tokens (not phone numbers or names), which limits the damage of this
-metadata versus a real directory, but "unguessable" is not the same as
-"not sensitive" — a log correlating id + IP + timestamp is still a
-communication-metadata record.
-
-## Other things checked while in there
-
-- **No search/list-users endpoint** — confirmed by reading every route
-  in `main.py`; `/prekey_bundle/{user_id}` only ever does an exact-key
-  dict lookup. Combined with the 20-character random id space (~103
-  bits) and the 30-req/min rate limiter, enumeration is impractical.
-- **Rate limiting is per-IP and in-memory** (`RateLimiter`), which is
-  fine for a single-process deployment but would need to move to
-  something shared (Redis) before running multiple backend instances
-  behind a load balancer — noted as a scaling gap, not a security bug,
-  in the load-test section of the README.
-- **TOFU identity trust, no safety-number UX yet** — flagged already in
-  `PersistentIdentityKeyStore.isTrustedIdentity`'s own comment. A changed
-  identity key is currently accepted silently rather than surfaced to
-  the user for verification. This is a real, known gap (the same one
-  architecture.md lists under "Known hard parts") but implementing
-  safety-number verification is a separate feature, not part of this
-  review's scope.
-
-## Notes on current architecture (context for the disk/log findings above)
-
-`backend/app/main.py` is currently the entire backend — `public_keys`,
-`offline_queue`, and `connected_devices` are plain in-memory dicts, not
-the Postgres/Redis pair architecture.md describes as the eventual
-target. That's *why* §3 found nothing on disk: there is no persistence
-layer yet for this review to inspect. It also means a server restart
-silently drops all registered prekey bundles and any message still
-sitting in the offline queue (mentioned here because it's adjacent to
-"what does the server retain," even though it's a reliability property,
-not a privacy one — if anything, it's privacy-positive that nothing
-survives a restart). Moving to a real datastore later will need this
-review's assumptions (particularly §3) re-checked, since a database file
-is a very different thing to audit than "there is no file."
-
-## Client-side encryption at rest (SQLCipher) — out of fresh scope here
-
-`mobile/lib/storage/local_database.dart` opens the local message/session
-store with SQLCipher (`PRAGMA key`, raw-key mode) — this was built and
-functionally verified in Phase 2 (force-stop/relaunch round trip). This
-review focused on the server side per the task's request and didn't
-re-derive that finding; a follow-up worth doing separately is pulling a
-device's raw `.db` file and confirming its bytes are non-parseable
-without the Keychain-held key (straightforward, just outside what this
-pass covered).
+If you find a security issue, please report it privately rather than
+opening a public issue: **s142954@student.squ.edu.om**. Include enough
+detail to reproduce it; a fix or mitigation timeline will follow once
+it's confirmed.
