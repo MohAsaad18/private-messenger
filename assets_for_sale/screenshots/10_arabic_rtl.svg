@@ -1,0 +1,20 @@
+<svg viewBox="0 0 360 780" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+<rect x="0" y="0" width="360" height="780" rx="40" fill="#F6EFE0"/>
+<rect x="1" y="1" width="358" height="778" rx="39" fill="none" stroke="#00000022" stroke-width="2"/>
+<text x="28" y="30" font-size="13" font-weight="600" fill="#1B2422">9:41</text>
+<circle cx="304" cy="25" r="3" fill="#1B2422"/>
+<circle cx="314" cy="25" r="3" fill="#1B2422"/>
+<rect x="322" y="20" width="16" height="10" rx="2" fill="none" stroke="#1B2422" stroke-width="1.3"/>
+<rect x="0" y="44" width="360" height="64" fill="#0E4B45"/>
+<text x="24" y="82" font-family="Cairo, sans-serif" font-size="21" font-weight="800" fill="#F6EFE0">المحادثات</text>
+<circle cx="312" cy="130" r="26" fill="#0E4B45" opacity="0.85"/>
+<text x="312" y="136" text-anchor="middle" font-family="Cairo, sans-serif" font-size="16" font-weight="700" fill="#F6EFE0">ل</text>
+<text x="274" y="122" text-anchor="end" font-size="15" font-weight="700" fill="#1B2422">ليلى</text>
+<text x="274" y="142" text-anchor="end" font-size="12.5" fill="#6E6A5C">وصلت الصورة</text>
+<rect x="146" y="180" width="190" height="42" rx="16" fill="#FFFFFF" stroke="#E4DCC4"/>
+<text x="320" y="206" text-anchor="end" font-size="13" fill="#1B2422">السلام! وصلت الطرد؟</text>
+<rect x="24" y="240" width="190" height="42" rx="16" fill="#0E4B45"/>
+<text x="198" y="266" text-anchor="end" font-size="13" fill="#F6EFE0">نعم، الحمد لله ✓✓</text>
+<text x="336" y="330" text-anchor="end" font-size="11" fill="#6E6A5C">واجهة عربية كاملة مع دعم RTL أصلي</text>
+<rect x="0" y="746" width="360" height="34" rx="0" fill="#1B2422" opacity="0.06"/><text x="180.0" y="766" text-anchor="middle" font-size="9.5" letter-spacing="0.5" fill="#6E6A5C">UI MOCKUP -- design tokens from source, not a live device capture</text><text x="180.0" y="756" text-anchor="middle" font-size="10" font-weight="600" fill="#6E6A5C">Full Arabic RTL localization</text>
+</svg>

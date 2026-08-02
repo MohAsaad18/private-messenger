@@ -1,0 +1,92 @@
+<svg viewBox="0 0 360 780" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+<rect x="0" y="0" width="360" height="780" rx="40" fill="#F6EFE0"/>
+<rect x="1" y="1" width="358" height="778" rx="39" fill="none" stroke="#00000022" stroke-width="2"/>
+<text x="28" y="30" font-size="13" font-weight="600" fill="#1B2422">9:41</text>
+<circle cx="304" cy="25" r="3" fill="#1B2422"/>
+<circle cx="314" cy="25" r="3" fill="#1B2422"/>
+<rect x="322" y="20" width="16" height="10" rx="2" fill="none" stroke="#1B2422" stroke-width="1.3"/>
+<rect x="0" y="44" width="360" height="64" fill="#0E4B45"/>
+<text x="24" y="82" font-family="Cairo, sans-serif" font-size="21" font-weight="800" fill="#F6EFE0">Recovery phrase</text>
+<rect x="24" y="120" width="312" height="54" rx="12" fill="#7A2E2E" opacity="0.12"/>
+<text x="40" y="142" font-size="11" font-weight="700" fill="#7A2E2E">Never share this phrase.</text>
+<text x="40" y="160" font-size="10.5" fill="#7A2E2E">Anyone with it can restore your identity.</text>
+<text x="24.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">1.</text>
+<text x="42.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">ripple</text>
+<text x="128.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">2.</text>
+<text x="146.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">canyon</text>
+<text x="232.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">3.</text>
+<text x="250.0" y="200" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">velvet</text>
+<text x="24.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">4.</text>
+<text x="42.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">orbit</text>
+<text x="128.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">5.</text>
+<text x="146.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">hazel</text>
+<text x="232.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">6.</text>
+<text x="250.0" y="234" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">copper</text>
+<text x="24.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">7.</text>
+<text x="42.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">lantern</text>
+<text x="128.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">8.</text>
+<text x="146.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">meadow</text>
+<text x="232.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">9.</text>
+<text x="250.0" y="268" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">quartz</text>
+<text x="24.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">10.</text>
+<text x="42.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">ember</text>
+<text x="128.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">11.</text>
+<text x="146.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">willow</text>
+<text x="232.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">12.</text>
+<text x="250.0" y="302" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">tundra</text>
+<text x="24.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">13.</text>
+<text x="42.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">signal</text>
+<text x="128.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">14.</text>
+<text x="146.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">harbor</text>
+<text x="232.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">15.</text>
+<text x="250.0" y="336" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">cipher</text>
+<text x="24.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">16.</text>
+<text x="42.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">gravel</text>
+<text x="128.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">17.</text>
+<text x="146.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">auburn</text>
+<text x="232.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">18.</text>
+<text x="250.0" y="370" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">thistle</text>
+<text x="24.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">19.</text>
+<text x="42.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">marble</text>
+<text x="128.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">20.</text>
+<text x="146.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">voyage</text>
+<text x="232.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">21.</text>
+<text x="250.0" y="404" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">ledger</text>
+<text x="24.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">22.</text>
+<text x="42.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">cobalt</text>
+<text x="128.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">23.</text>
+<text x="146.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">dune</text>
+<text x="232.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">24.</text>
+<text x="250.0" y="438" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">ivory</text>
+<text x="24.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">25.</text>
+<text x="42.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">spruce</text>
+<text x="128.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">26.</text>
+<text x="146.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">falcon</text>
+<text x="232.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">27.</text>
+<text x="250.0" y="472" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">zephyr</text>
+<text x="24.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">28.</text>
+<text x="42.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">opal</text>
+<text x="128.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">29.</text>
+<text x="146.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">cedar</text>
+<text x="232.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">30.</text>
+<text x="250.0" y="506" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">nomad</text>
+<text x="24.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">31.</text>
+<text x="42.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">granite</text>
+<text x="128.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">32.</text>
+<text x="146.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">echo</text>
+<text x="232.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">33.</text>
+<text x="250.0" y="540" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">fable</text>
+<text x="24.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">34.</text>
+<text x="42.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">pixel</text>
+<text x="128.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">35.</text>
+<text x="146.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">raven</text>
+<text x="232.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">36.</text>
+<text x="250.0" y="574" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">tidal</text>
+<text x="24.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">37.</text>
+<text x="42.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">brisk</text>
+<text x="128.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">38.</text>
+<text x="146.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">vault</text>
+<text x="232.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#6E6A5C">39.</text>
+<text x="250.0" y="608" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#1B2422">onyx</text>
+<rect x="0" y="746" width="360" height="34" rx="0" fill="#1B2422" opacity="0.06"/><text x="180.0" y="766" text-anchor="middle" font-size="9.5" letter-spacing="0.5" fill="#6E6A5C">UI MOCKUP -- design tokens from source, not a live device capture</text><text x="180.0" y="756" text-anchor="middle" font-size="10" font-weight="600" fill="#6E6A5C">39-word BIP39 recovery phrase</text>
+</svg>

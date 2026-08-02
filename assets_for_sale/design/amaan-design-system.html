@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Amaan — Design System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F6EFE0;
+    --surface: #FFFFFF;
+    --surface-alt: #EEE3CB;
+    --text: #1B2422;
+    --text-muted: #6E6A5C;
+    --primary: #0E4B45;
+    --primary-soft: #E4EFEC;
+    --gold: #B8892F;
+    --maroon: #7A2E2E;
+    --bubble-out-bg: #0E4B45;
+    --bubble-out-text: #F6EFE0;
+    --bubble-in-bg: #FFFFFF;
+    --bubble-in-text: #1B2422;
+    --bubble-in-border: #E4DCC4;
+    --status-ring: #B8892F;
+    --online: #3FA796;
+    --divider: #E4DCC4;
+    --lattice-opacity: 0.06;
+    --shadow: 0 20px 50px -20px rgba(14,75,69,0.35);
+    --transition: 0.4s cubic-bezier(0.65,0,0.35,1);
+  }
+  [data-theme="dark"] {
+    --bg: #0A1512;
+    --surface: #10201C;
+    --surface-alt: #152722;
+    --text: #EDE6D3;
+    --text-muted: #93998E;
+    --primary: #2A8677;
+    --primary-soft: #16302B;
+    --gold: #D4AF37;
+    --maroon: #B25A4E;
+    --bubble-out-bg: #2A8677;
+    --bubble-out-text: #F6EFE0;
+    --bubble-in-bg: #152722;
+    --bubble-in-text: #EDE6D3;
+    --bubble-in-border: #24382F;
+    --status-ring: #D4AF37;
+    --online: #4FD3B8;
+    --divider: #1D2F29;
+    --lattice-opacity: 0.08;
+    --shadow: 0 25px 60px -20px rgba(0,0,0,0.6);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    transition: background var(--transition), color var(--transition);
+    min-height: 100vh;
+  }
+
+  /* ---------- Lattice pattern (signature motif) ---------- */
+  .lattice-bg {
+    background-image:
+      linear-gradient(135deg, var(--gold) 1px, transparent 1px),
+      linear-gradient(45deg, var(--gold) 1px, transparent 1px);
+    background-size: 22px 22px;
+    opacity: var(--lattice-opacity);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* ---------- Top bar ---------- */
+  .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 28px 40px;
+    border-bottom: 1px solid var(--divider);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .wordmark {
+    font-family: 'Cairo', sans-serif;
+    font-weight: 800;
+    font-size: 26px;
+    letter-spacing: 0.5px;
+  }
+  .wordmark span { color: var(--gold); }
+  .tagline {
+    font-size: 12px;
+    color: var(--text-muted);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    border: 1px solid var(--divider);
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--surface);
+  }
+  .toggle-dot {
+    width: 34px; height: 18px;
+    border-radius: 999px;
+    background: var(--primary);
+    position: relative;
+    transition: background var(--transition);
+  }
+  .toggle-dot::after {
+    content: '';
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--surface);
+    transition: left var(--transition);
+  }
+  [data-theme="dark"] .toggle-dot::after { left: 18px; }
+
+  section { padding: 48px 40px; }
+  .section-title {
+    font-family: 'Cairo', sans-serif;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--gold);
+    margin-bottom: 20px;
+  }
+
+  /* ---------- Logo mark ---------- */
+  .logo-row { display: flex; align-items: center; gap: 48px; flex-wrap: wrap; }
+  .logo-mark {
+    width: 96px; height: 96px;
+  }
+  .logo-caption { max-width: 480px; font-size: 14px; line-height: 1.7; color: var(--text-muted); }
+  .logo-caption b { color: var(--text); }
+
+  /* ---------- Palette ---------- */
+  .swatches { display: flex; gap: 16px; flex-wrap: wrap; }
+  .swatch {
+    width: 140px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--divider);
+    background: var(--surface);
+  }
+  .swatch-color { height: 70px; }
+  .swatch-label { padding: 10px 12px; font-size: 12px; }
+  .swatch-name { font-weight: 600; }
+  .swatch-hex { color: var(--text-muted); font-family: 'IBM Plex Mono', monospace; font-size: 11px; margin-top: 2px; }
+
+  /* ---------- Type specimen ---------- */
+  .type-specimen { display: flex; flex-direction: column; gap: 18px; }
+  .type-row { display: flex; align-items: baseline; gap: 24px; border-bottom: 1px solid var(--divider); padding-bottom: 18px; }
+  .type-role { width: 130px; font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; flex-shrink: 0; }
+  .type-sample-display { font-family: 'Cairo', sans-serif; font-weight: 800; font-size: 34px; }
+  .type-sample-body { font-family: 'Inter', sans-serif; font-size: 18px; }
+  .type-sample-mono { font-family: 'IBM Plex Mono', monospace; font-size: 15px; color: var(--text-muted); }
+
+  /* ---------- Phone mockups ---------- */
+  .phones {
+    display: flex;
+    gap: 40px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .phone {
+    width: 300px;
+    height: 620px;
+    border-radius: 42px;
+    background: var(--surface);
+    border: 10px solid var(--surface);
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .notch {
+    position: absolute;
+    top: 10px; left: 50%; transform: translateX(-50%);
+    width: 90px; height: 22px;
+    background: var(--bg);
+    border-radius: 14px;
+    z-index: 5;
+  }
+  .statusbar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 16px 22px 6px;
+    font-size: 12px; font-weight: 600;
+    color: var(--text);
+  }
+
+  /* Chat list screen */
+  .screen-header {
+    padding: 6px 20px 16px;
+    position: relative;
+  }
+  .screen-title {
+    font-family: 'Cairo', sans-serif;
+    font-weight: 800;
+    font-size: 24px;
+  }
+  .stories-row { display: flex; gap: 14px; padding: 16px 20px 4px; overflow: hidden; }
+  .story {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    flex-shrink: 0;
+  }
+  .story-ring {
+    width: 52px; height: 52px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--gold), var(--primary));
+    padding: 2.5px;
+  }
+  .story-ring img, .story-ring .fallback {
+    width: 100%; height: 100%; border-radius: 50%;
+    background: var(--surface-alt);
+    display: block;
+  }
+  .story-name { font-size: 10px; color: var(--text-muted); }
+
+  .chat-list { flex: 1; overflow: hidden; padding: 6px 14px; }
+  .chat-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 6px;
+    border-radius: 14px;
+  }
+  .avatar {
+    width: 46px; height: 46px; border-radius: 14px;
+    background: var(--surface-alt);
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Cairo', sans-serif; font-weight: 700; color: var(--primary);
+  }
+  .chat-info { flex: 1; min-width: 0; }
+  .chat-name { font-size: 14px; font-weight: 600; }
+  .chat-preview { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .chat-meta { text-align: right; flex-shrink: 0; }
+  .chat-time { font-size: 10px; color: var(--text-muted); }
+  .unread {
+    margin-top: 4px;
+    background: var(--maroon);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 1px 6px;
+    display: inline-block;
+  }
+
+  .tabbar {
+    display: flex; justify-content: space-around; align-items: center;
+    padding: 12px 0 18px;
+    border-top: 1px solid var(--divider);
+  }
+  .tab-dot { width: 22px; height: 22px; border-radius: 7px; background: var(--surface-alt); }
+  .tab-dot.active { background: var(--primary); }
+
+  /* Chat conversation screen */
+  .conv-header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 18px 14px;
+    border-bottom: 1px solid var(--divider);
+  }
+  .conv-avatar {
+    width: 38px; height: 38px; border-radius: 12px;
+    background: var(--surface-alt);
+    border: 2px solid var(--status-ring);
+  }
+  .conv-name { font-weight: 700; font-size: 14px; }
+  .conv-status { font-size: 10px; color: var(--online); }
+
+  .conv-body {
+    flex: 1; padding: 16px 14px; display: flex; flex-direction: column; gap: 10px;
+    overflow: hidden;
+    position: relative;
+  }
+  .bubble {
+    max-width: 76%;
+    padding: 9px 13px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .bubble-in {
+    align-self: flex-start;
+    background: var(--bubble-in-bg);
+    color: var(--bubble-in-text);
+    border: 1px solid var(--bubble-in-border);
+    border-radius: 4px 16px 16px 16px;
+  }
+  .bubble-out {
+    align-self: flex-end;
+    background: var(--bubble-out-bg);
+    color: var(--bubble-out-text);
+    border-radius: 16px 4px 16px 16px;
+  }
+  .bubble-lock {
+    align-self: center;
+    font-size: 9px;
+    color: var(--text-muted);
+    background: var(--surface-alt);
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin: 4px 0;
+  }
+
+  .composer {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px 18px;
+    border-top: 1px solid var(--divider);
+  }
+  .composer-input {
+    flex: 1;
+    background: var(--surface-alt);
+    border-radius: 999px;
+    padding: 10px 16px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .composer-send {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: var(--primary);
+    flex-shrink: 0;
+  }
+
+  footer {
+    padding: 40px; text-align: center; font-size: 12px; color: var(--text-muted);
+  }
+</style>
+</head>
+<body data-theme="light">
+
+<div class="page-header">
+  <div class="brand">
+    <svg class="logo-mark" viewBox="0 0 100 100" id="logoSvg">
+      <g id="logoStar"></g>
+    </svg>
+    <div>
+      <div class="wordmark">am<span>aan</span></div>
+      <div class="tagline">أمان — private by design</div>
+    </div>
+  </div>
+  <div class="toggle" onclick="toggleTheme()">
+    <span id="toggleLabel">Light mode</span>
+    <div class="toggle-dot"></div>
+  </div>
+</div>
+
+<section>
+  <div class="section-title">Logo mark</div>
+  <div class="logo-row">
+    <svg width="120" height="120" viewBox="0 0 100 100">
+      <g id="logoStarBig"></g>
+    </svg>
+    <p class="logo-caption">
+      The mark is a <b>khatam</b> — an eight-point star built from two overlapping squares,
+      one of the most common motifs in Islamic geometric design. The negative space at its
+      center reads as a locked keyhole: the app's whole premise (privacy) sitting inside its
+      most familiar decorative form, rather than a padlock icon bolted on top. "Amaan" (أمان)
+      is Arabic for safety / trust — a placeholder name, easy to swap.
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="section-title">Color system</div>
+  <div class="swatches">
+    <div class="swatch"><div class="swatch-color" style="background:var(--primary)"></div><div class="swatch-label"><div class="swatch-name">Primary Teal</div><div class="swatch-hex" id="hexPrimary"></div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:var(--gold)"></div><div class="swatch-label"><div class="swatch-name">Gold accent</div><div class="swatch-hex" id="hexGold"></div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:var(--maroon)"></div><div class="swatch-label"><div class="swatch-name">Maroon</div><div class="swatch-hex" id="hexMaroon"></div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:var(--bg); border-bottom:1px solid var(--divider)"></div><div class="swatch-label"><div class="swatch-name">Ground</div><div class="swatch-hex" id="hexBg"></div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:var(--surface); border-bottom:1px solid var(--divider)"></div><div class="swatch-label"><div class="swatch-name">Surface</div><div class="swatch-hex" id="hexSurface"></div></div></div>
+  </div>
+</section>
+
+<section>
+  <div class="section-title">Typography</div>
+  <div class="type-specimen">
+    <div class="type-row"><div class="type-role">Display — Cairo</div><div class="type-sample-display">Amaan · أمان</div></div>
+    <div class="type-row"><div class="type-role">Body — Inter</div><div class="type-sample-body">Do we need to prepare a van for the trip?</div></div>
+    <div class="type-row"><div class="type-role">Utility — Plex Mono</div><div class="type-sample-mono">8:16 PM · end-to-end encrypted</div></div>
+  </div>
+</section>
+
+<section>
+  <div class="section-title">Screens</div>
+  <div class="phones">
+
+    <!-- Chat list -->
+    <div class="phone">
+      <div class="lattice-bg"></div>
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span>●●● 100%</span></div>
+      <div class="screen-header"><div class="screen-title">Chats</div></div>
+      <div class="stories-row">
+        <div class="story"><div class="story-ring"><div class="fallback"></div></div><div class="story-name">You</div></div>
+        <div class="story"><div class="story-ring"><div class="fallback"></div></div><div class="story-name">Haris</div></div>
+        <div class="story"><div class="story-ring"><div class="fallback"></div></div><div class="story-name">Abdullah</div></div>
+        <div class="story"><div class="story-ring"><div class="fallback"></div></div><div class="story-name">Sienna</div></div>
+      </div>
+      <div class="chat-list">
+        <div class="chat-row">
+          <div class="avatar">VD</div>
+          <div class="chat-info"><div class="chat-name">Visit Denpasar</div><div class="chat-preview">Khai: Are they still open Sunday?</div></div>
+          <div class="chat-meta"><div class="chat-time">24m</div><div class="unread">4</div></div>
+        </div>
+        <div class="chat-row">
+          <div class="avatar">KL</div>
+          <div class="chat-info"><div class="chat-name">Kira Lindegaard</div><div class="chat-preview">Got it, thanks Kira!</div></div>
+          <div class="chat-meta"><div class="chat-time">2m</div></div>
+        </div>
+        <div class="chat-row">
+          <div class="avatar">KK</div>
+          <div class="chat-info"><div class="chat-name">Kaja Kumar</div><div class="chat-preview">Thanks bro, see you later</div></div>
+          <div class="chat-meta"><div class="chat-time">3m</div></div>
+        </div>
+        <div class="chat-row">
+          <div class="avatar">AI</div>
+          <div class="chat-info"><div class="chat-name">Ayana Izquierdo</div><div class="chat-preview">Sure hahaha</div></div>
+          <div class="chat-meta"><div class="chat-time">5m</div></div>
+        </div>
+        <div class="chat-row">
+          <div class="avatar">KD</div>
+          <div class="chat-info"><div class="chat-name">Khadija Dubois</div><div class="chat-preview">Start at 8pm, wdyt?</div></div>
+          <div class="chat-meta"><div class="chat-time">5m</div><div class="unread">4</div></div>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div class="tab-dot active"></div><div class="tab-dot"></div><div class="tab-dot"></div><div class="tab-dot"></div>
+      </div>
+    </div>
+
+    <!-- Conversation -->
+    <div class="phone">
+      <div class="lattice-bg"></div>
+      <div class="notch"></div>
+      <div class="statusbar"><span>9:41</span><span>●●● 100%</span></div>
+      <div class="conv-header">
+        <div class="conv-avatar"></div>
+        <div><div class="conv-name">Visit Denpasar</div><div class="conv-status">● online</div></div>
+      </div>
+      <div class="conv-body">
+        <div class="bubble bubble-in">Do we need to prepare a van?</div>
+        <div class="bubble-lock">🔒 messages are end-to-end encrypted</div>
+        <div class="bubble bubble-in">Oh, I think that's a good idea</div>
+        <div class="bubble bubble-in">Now how do we get that?</div>
+        <div class="bubble bubble-out">We can use my dad's van</div>
+        <div class="bubble bubble-in">Oh that's nice, thank you!</div>
+      </div>
+      <div class="composer">
+        <div class="composer-input">Type here…</div>
+        <div class="composer-send"></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<footer>Design direction v1 — geometric motif, teal / gold / maroon palette, Cairo + Inter type system</footer>
+
+<script>
+  // Build the khatam (8-point star) mark from two overlapping squares
+  function starPoints(cx, cy, r, rotationDeg) {
+    const pts = [];
+    for (let i = 0; i < 4; i++) {
+      const angle = (rotationDeg + i * 90) * Math.PI / 180;
+      pts.push([cx + r * Math.cos(angle), cy + r * Math.sin(angle)]);
+    }
+    return pts.map(p => p.join(',')).join(' ');
+  }
+  function buildLogo(id, keyholeColorVar) {
+    const g = document.getElementById(id);
+    if (!g) return;
+    const cx = 50, cy = 50, r = 40;
+    g.innerHTML = `
+      <polygon points="${starPoints(cx,cy,r,0)}" fill="var(--primary)" opacity="0.92"/>
+      <polygon points="${starPoints(cx,cy,r,45)}" fill="var(--gold)" opacity="0.85"/>
+      <circle cx="${cx}" cy="${cy-6}" r="7" fill="var(--bg)"/>
+      <rect x="${cx-4}" y="${cy-2}" width="8" height="13" rx="3" fill="var(--bg)"/>
+    `;
+  }
+  buildLogo('logoStar');
+  buildLogo('logoStarBig');
+
+  function readHex(varName) {
+    return getComputedStyle(document.body).getPropertyValue(varName).trim().toUpperCase();
+  }
+  function paintHexes() {
+    document.getElementById('hexPrimary').textContent = readHex('--primary');
+    document.getElementById('hexGold').textContent = readHex('--gold');
+    document.getElementById('hexMaroon').textContent = readHex('--maroon');
+    document.getElementById('hexBg').textContent = readHex('--bg');
+    document.getElementById('hexSurface').textContent = readHex('--surface');
+  }
+  paintHexes();
+
+  function toggleTheme() {
+    const body = document.body;
+    const isDark = body.getAttribute('data-theme') === 'dark';
+    body.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    document.getElementById('toggleLabel').textContent = isDark ? 'Light mode' : 'Dark mode';
+    setTimeout(paintHexes, 50);
+  }
+</script>
+
+</body>
+</html>

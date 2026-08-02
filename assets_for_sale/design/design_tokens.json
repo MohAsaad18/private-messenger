@@ -1,0 +1,60 @@
+{
+  "_comment": "Real design tokens extracted verbatim from mobile/lib/theme/app_colors.dart and design/amaan-design-system.html — not invented for this pack. Update source-of-truth there, not here.",
+  "brand": {
+    "name": "Amaan",
+    "nameArabic": "أمان",
+    "tagline": "private by design",
+    "taglineArabic": "أمان · private by design"
+  },
+  "colors": {
+    "light": {
+      "background": "#F6EFE0",
+      "surface": "#FFFFFF",
+      "surfaceAlt": "#EEE3CB",
+      "primary": "#0E4B45",
+      "gold": "#B8892F",
+      "maroon": "#7A2E2E",
+      "text": "#1B2422",
+      "textMuted": "#6E6A5C",
+      "divider": "#E4DCC4",
+      "online": "#3FA796",
+      "bubbleOutBg": "#0E4B45",
+      "bubbleOutText": "#F6EFE0",
+      "bubbleInBg": "#FFFFFF",
+      "bubbleInText": "#1B2422",
+      "bubbleInBorder": "#E4DCC4"
+    },
+    "dark": {
+      "background": "#0A1512",
+      "surface": "#10201C",
+      "surfaceAlt": "#152722",
+      "primary": "#2A8677",
+      "gold": "#D4AF37",
+      "maroon": "#B25A4E",
+      "text": "#EDE6D3",
+      "textMuted": "#93998E",
+      "divider": "#1D2F29",
+      "online": "#4FD3B8",
+      "bubbleOutBg": "#2A8677",
+      "bubbleOutText": "#F6EFE0",
+      "bubbleInBg": "#152722",
+      "bubbleInText": "#EDE6D3",
+      "bubbleInBorder": "#24382F"
+    }
+  },
+  "typography": {
+    "display": { "family": "Cairo", "weights": [500, 700, 800], "usage": "wordmark, headers, titles" },
+    "body": { "family": "Inter", "weights": [400, 500, 600, 700], "usage": "body text, labels, buttons" },
+    "mono": { "family": "IBM Plex Mono", "weights": [500], "usage": "user IDs, recovery phrase, debug logs" },
+    "source": "All three are Google Fonts, loaded via the google_fonts Flutter package (already a pubspec dependency) — no font files to license or transfer."
+  },
+  "shape": {
+    "avatarRadius": "square with 14px corner radius, not circular (see amaan-design-system.html)",
+    "bubbleRadius": "16px, asymmetric near the tail corner",
+    "pillButtonRadius": 999
+  },
+  "motif": {
+    "logo": "khatam (eight-point Islamic geometric star), custom-painted via Flutter CustomPainter — see mobile/lib/theme/khatam_logo.dart",
+    "texture": "mashrabiya lattice pattern at low opacity, custom-painted — see mobile/lib/theme/lattice_painter.dart"
+  }
+}
