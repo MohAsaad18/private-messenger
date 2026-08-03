@@ -6,7 +6,7 @@ section.
 
 | Folder | Contents |
 |---|---|
-| [`screenshots/`](screenshots/) | 10 UI mockups built from the app's real design tokens — **not live device captures**, see that folder's README for why and how to replace them with real ones before a listing goes out. |
+| [`screenshots/`](screenshots/) | 8 real device screenshots (light + dark theme) of the running app — setup, chats, settings, contact/own profile. |
 | [`design/`](design/) | Real logo PNGs (1024×1024, both variants), the full design-system reference HTML, and a machine-readable color/typography token file. |
 | [`signing/`](signing/) | The *process* for transferring the Android release signing key — not the key itself (see below for why). |
 
