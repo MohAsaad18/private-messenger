@@ -41,6 +41,17 @@ class CallManager extends ChangeNotifier {
   String? lastError;
   bool muted = false;
 
+  /// v1.1: set via [armAutoAccept] when the user tapped a call push
+  /// notification's "Accept" action specifically (see AppState.
+  /// handleIncomingCallNotificationTap) — the moment an offer from this
+  /// peer actually arrives, [handleSignal] answers it immediately
+  /// instead of surfacing the normal ringing screen for a second manual
+  /// tap. Cleared after being consumed (or ignored, cleared regardless,
+  /// if an offer from a DIFFERENT peer arrives first — a stale arm from
+  /// an earlier notification must never hijack an unrelated later call).
+  String? _autoAcceptPeer;
+  void armAutoAccept(String peer) => _autoAcceptPeer = peer;
+
   DateTime? _connectedAt;
   Timer? _ticker;
   Map<String, dynamic>? _pendingOffer;
@@ -135,6 +146,18 @@ class CallManager extends ChangeNotifier {
         _pendingOffer = payload;
         status = CallStatus.incomingRinging;
         notifyListeners();
+        // v1.1: a call-notification "Accept" tap armed this before the
+        // offer itself arrived (it was queued server-side while we were
+        // offline/backgrounded — see main.py's call_signaling) — answer
+        // now instead of waiting for a second manual tap on
+        // IncomingCallScreen. Clear the arm regardless of match, so a
+        // stale arm for a different peer can't linger and hijack a
+        // later, unrelated call.
+        final autoAccept = _autoAcceptPeer;
+        _autoAcceptPeer = null;
+        if (autoAccept == from) {
+          unawaited(acceptCall());
+        }
       case 'answer':
         if (peerId != from || status != CallStatus.outgoingRinging) return;
         DebugLog.log('CallManager: answer received from $from');

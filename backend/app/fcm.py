@@ -160,11 +160,8 @@ async def send_notification(
         data={"peer": group_id or sender_id},
         # "normal" (not "high") priority for messages — battery/bandwidth
         # friendly, matches this app's low-urgency chat notifications.
-        # There's no equivalent "high priority" call-notification path
-        # yet: an offline recipient's incoming call is currently just
-        # dropped (see call_signaling's docstring), not queued or pushed —
-        # that would be a separate feature, not something this priority
-        # setting has anywhere to apply to today.
+        # See send_call_notification below for the high-priority,
+        # data-only path used for incoming calls instead.
         android=messaging.AndroidConfig(priority="normal"),
         token=recipient_fcm_token,
     )
@@ -176,4 +173,47 @@ async def send_notification(
         return True
     except Exception as e:
         logger.warning("FCM send failed (recipient stays queued regardless): %s", e)
+        return False
+
+
+async def send_call_notification(recipient_fcm_token: str, caller_id: str) -> bool:
+    """v1.1: high-priority, DATA-ONLY push for an incoming call — no
+    top-level `notification` block, deliberately, unlike
+    [send_notification] above. A `notification` block would make Android
+    auto-display a default-channel tray notification the instant this
+    arrives, which would fight with (and likely duplicate) the richer
+    call notification — Accept/Decline actions, full-screen intent, a
+    distinct "calls" channel — the mobile app's own FCM background
+    handler builds itself from this data payload (see
+    push_notification_service.dart's firebaseMessagingBackgroundHandler).
+    Data-only means nothing is shown unless the app's own code decides
+    to show it, which is exactly the control this needs.
+
+    [caller_id] is the only sender-identifying data included, same
+    privacy contract as [send_notification] — never a real display name,
+    the backend never has one. High Android priority (vs. "normal" for
+    chat messages) so FCM attempts immediate delivery/wake rather than
+    battery-friendly batching, matching the urgency of an actual
+    incoming call. Only ever called for a fresh call 'offer' to an
+    offline/backgrounded recipient — see main.py's call_signaling, which
+    also queues the offer itself (redis_client.queue_call_offer) so
+    there's something for the recipient's reconnect to actually receive
+    once they see this push and open the app."""
+    app = _get_app()
+    if app is None:
+        logger.warning("send_call_notification: Firebase not configured, skipping")
+        return False
+    message = messaging.Message(
+        data={"type": "call", "peer": caller_id},
+        android=messaging.AndroidConfig(priority="high"),
+        token=recipient_fcm_token,
+    )
+    try:
+        message_id = await asyncio.wait_for(
+            asyncio.to_thread(messaging.send, message, app=app), timeout=5
+        )
+        logger.info("send_call_notification: sent (id=%s) for caller=%s", message_id, caller_id)
+        return True
+    except Exception as e:
+        logger.warning("FCM call-push send failed: %s", e)
         return False

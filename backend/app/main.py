@@ -439,6 +439,56 @@ async def register_fcm_token(
     return {"status": "registered", "user_id": body.user_id, "token_length": len(body.fcm_token)}
 
 
+class CallDeclineIn(BaseModel):
+    caller_id: str
+    callee_id: str
+
+
+call_decline_limiter = RedisRateLimiter("call_decline", max_requests=30)
+
+
+@app.post("/call_decline")
+async def call_decline(body: CallDeclineIn, request: Request):
+    """v1.1: lets the callee's device tell the caller "no" without a live
+    /ws/signaling connection open — the one thing a background FCM
+    notification-action tap (see push_notification_service.dart's
+    background notification-response handler) can realistically do: fire
+    a single best-effort HTTP POST from a minimal background isolate,
+    rather than standing up a full app/socket connection just to send
+    one 'hangup' frame. Purely a convenience path alongside the normal
+    one — declining from the FOREGROUND app (IncomingCallScreen's reject
+    button) still goes through /ws/signaling's live 'hangup' frame as
+    before, unaffected by this endpoint's existence.
+
+    Best-effort like the rest of this backend's optional-infra endpoints:
+    if the caller isn't currently connected, there's nothing to notify
+    (their own call attempt simply times out/gets abandoned on their end,
+    same as if this endpoint didn't exist) — this still returns 200
+    either way, since from the callee's perspective "I declined" happened
+    regardless of whether the caller heard about it yet.
+    """
+    if not await call_decline_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+
+    # Don't leave a queued offer around for a call the callee just
+    # explicitly declined — otherwise reconnecting shortly after would
+    # surface it again as if it were still ringing.
+    await redis_client.pop_call_offer(body.callee_id)
+
+    caller_ws = connected_devices.get(f"call:{body.caller_id}")
+    delivered = False
+    if caller_ws is not None:
+        await caller_ws.send_json(
+            {"from": body.callee_id, "to": body.caller_id, "type": "hangup", "payload": {}}
+        )
+        delivered = True
+    logger.info(
+        "call_decline: callee=%s caller=%s delivered=%s",
+        body.callee_id, body.caller_id, delivered,
+    )
+    return {"status": "ok", "delivered": delivered}
+
+
 @app.post("/test_notification")
 async def test_notification(
     body: TestNotificationIn, request: Request, session: AsyncSession = Depends(get_session)
@@ -833,14 +883,34 @@ async def message_relay(websocket: WebSocket, user_id: str):
 async def call_signaling(websocket: WebSocket, user_id: str):
     """Relays WebRTC SDP offers/answers and ICE candidates for call
     setup only. Actual call audio never touches this server — it flows
-    peer-to-peer or through Metered.ca's TURN relay."""
+    peer-to-peer or through Metered.ca's TURN relay.
+
+    v1.1 (call push notifications): an 'offer' to a recipient who isn't
+    currently connected here is no longer just dropped — it's queued for
+    a short TTL (redis_client.queue_call_offer) and the recipient is
+    woken with a high-priority, data-only push
+    (fcm.send_call_notification), so their device can reconnect and
+    receive it while the caller is still actually ringing.
+    'answer'/'ice'/'hangup' to an offline recipient are still dropped,
+    not queued — meaningless without a call already in progress for them
+    to belong to."""
     await websocket.accept()
     connected_devices[f"call:{user_id}"] = websocket
     logger.info("signaling connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
+
+    # Flush a call offer queued while this device was offline/
+    # backgrounded — the short TTL on queue_call_offer means this only
+    # ever finds something if the caller is still actively ringing,
+    # never a stale/abandoned call from minutes ago.
+    queued_offer = await redis_client.pop_call_offer(user_id)
+    if queued_offer is not None:
+        await websocket.send_json(json.loads(queued_offer))
+        logger.info("signaling flush: delivered queued offer to=%s", user_id)
+
     try:
         while True:
             data = await websocket.receive_json()
-            # data: {"to": ..., "type": "offer"|"answer"|"ice", "payload": {...}}
+            # data: {"to": ..., "type": "offer"|"answer"|"ice"|"hangup", "payload": {...}}
             recipient_ws = connected_devices.get(f"call:{data['to']}")
             logger.info(
                 "signaling recv: type=%s from=%s to=%s connected=%s",
@@ -852,10 +922,35 @@ async def call_signaling(websocket: WebSocket, user_id: str):
                     "signaling forward: delivered type=%s from=%s to=%s",
                     data.get("type"), user_id, data.get("to"),
                 )
+            elif data.get("type") == "offer":
+                # Unlike answer/ice/hangup, an offer to an offline
+                # recipient is exactly what call push notifications exist
+                # for: queue it (short TTL) and wake the recipient.
+                # Best-effort throughout — no FCM token on file, or
+                # Firebase unconfigured, still leaves the offer queued (a
+                # recipient who happens to reopen the app in time still
+                # gets the call), it just won't proactively wake them.
+                recipient_id = data["to"]
+                await redis_client.queue_call_offer(
+                    recipient_id, json.dumps({"from": user_id, **data})
+                )
+                async with async_session() as session:
+                    fcm_token_row = await session.get(FcmToken, recipient_id)
+                if fcm_token_row is not None:
+                    sent = await fcm.send_call_notification(fcm_token_row.fcm_token, user_id)
+                    logger.info(
+                        "signaling forward: call push %s to=%s",
+                        "sent" if sent else "skipped/failed", recipient_id,
+                    )
+                else:
+                    logger.info(
+                        "signaling forward: offer queued to=%s (no FCM token on file)",
+                        recipient_id,
+                    )
             else:
-                # No offline queue for call signaling — a signal to an
-                # offline device is meaningless (there's no call to join
-                # later), so it's dropped, not stored.
+                # No offline queue for non-offer signals — a signal to an
+                # offline device with no in-progress call is meaningless,
+                # so it's dropped, not stored.
                 logger.info(
                     "signaling forward: dropped type=%s from=%s to=%s (recipient offline)",
                     data.get("type"), user_id, data.get("to"),

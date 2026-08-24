@@ -85,6 +85,109 @@ void main() {
     });
   });
 
+  group('LocalDatabase v1.1: delete messages (tombstoneMessages)', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('a fresh message is not deleted', () {
+      db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
+      expect(db.messages('bob').single.deleted, isFalse);
+    });
+
+    test('tombstoneMessages clears the body and sets deleted', () {
+      db.saveMessage('bob', outgoing: true, body: 'secret plan', msgId: 'm1');
+      db.tombstoneMessages(['m1']);
+      final m = db.messages('bob').single;
+      expect(m.deleted, isTrue);
+      expect(m.body, '');
+    });
+
+    test('tombstoneMessages clears media fields too', () {
+      db.saveMediaMessage('bob',
+          outgoing: true,
+          body: '📷 Photo',
+          msgId: 'm1',
+          mediaId: 'srv1',
+          mediaType: 'image',
+          mediaKey: 'k',
+          mediaNonce: 'n',
+          mediaLocalPath: '/tmp/cached.jpg');
+      db.tombstoneMessages(['m1']);
+      final m = db.messages('bob').single;
+      expect(m.deleted, isTrue);
+      expect(m.isMedia, isFalse);
+      expect(m.mediaLocalPath, isNull);
+    });
+
+    test('tombstoneMessages targets only the matching msg_id among many', () {
+      db.saveMessage('bob', outgoing: true, body: 'a', msgId: 'm1');
+      db.saveMessage('bob', outgoing: true, body: 'b', msgId: 'm2');
+      db.tombstoneMessages(['m1']);
+      final msgs = db.messages('bob');
+      expect(msgs[0].deleted, isTrue);
+      expect(msgs[1].deleted, isFalse);
+      expect(msgs[1].body, 'b');
+    });
+
+    test('tombstoneMessages works on an INCOMING message too (peer-initiated delete)', () {
+      // Mirrors what happens when a WireKind.deleted arrives from a peer
+      // for a message THEY sent us — see AppState._onIncoming.
+      db.saveMessage('bob', outgoing: false, body: 'their message', msgId: 'm1');
+      db.tombstoneMessages(['m1']);
+      final m = db.messages('bob').single;
+      expect(m.deleted, isTrue);
+      expect(m.outgoing, isFalse);
+    });
+
+    test('tombstoneMessages with an empty list is a no-op', () {
+      db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
+      db.tombstoneMessages([]);
+      expect(db.messages('bob').single.deleted, isFalse);
+    });
+
+    test('tombstoneMessages with an unknown msg_id touches nothing', () {
+      db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
+      db.tombstoneMessages(['does-not-exist']);
+      expect(db.messages('bob').single.deleted, isFalse);
+    });
+  });
+
+  group('LocalDatabase v1.1: reply/quote (reply_to_msg_id)', () {
+    late LocalDatabase db;
+
+    setUp(() => db = LocalDatabase.memory());
+    tearDown(() => db.close());
+
+    test('a fresh message has no replyToMsgId', () {
+      db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
+      expect(db.messages('bob').single.replyToMsgId, isNull);
+    });
+
+    test('saveMessage stores and messages() surfaces replyToMsgId', () {
+      db.saveMessage('bob', outgoing: true, body: 'original', msgId: 'm1');
+      db.saveMessage('bob',
+          outgoing: false, body: 'a reply', msgId: 'm2', replyToMsgId: 'm1');
+      final msgs = db.messages('bob');
+      expect(msgs[0].replyToMsgId, isNull);
+      expect(msgs[1].replyToMsgId, 'm1');
+    });
+
+    test('a reply pointing at a since-deleted message keeps its reference', () {
+      // The quote is resolved at render time (see ChatScreen) -- deleting
+      // the original doesn't retroactively rewrite replies to it.
+      db.saveMessage('bob', outgoing: true, body: 'original', msgId: 'm1');
+      db.saveMessage('bob',
+          outgoing: false, body: 'a reply', msgId: 'm2', replyToMsgId: 'm1');
+      db.tombstoneMessages(['m1']);
+      final msgs = db.messages('bob');
+      expect(msgs[0].deleted, isTrue);
+      expect(msgs[1].replyToMsgId, 'm1');
+      expect(msgs[1].deleted, isFalse);
+    });
+  });
+
   group('LocalDatabase contacts + display names', () {
     late LocalDatabase db;
 

@@ -370,6 +370,34 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// v1.1: mirrors [handleNotificationTap]'s auto-connect-if-needed shape,
+  /// but for an incoming-call push notification instead of a chat one.
+  /// Once connected, connect()/ensureConnected() already (re)dials the
+  /// signaling socket, which flushes any still-queued call offer (see
+  /// main.py's call_signaling) straight into CallManager.handleSignal —
+  /// exactly the same path a live call takes, no separate "open the call
+  /// screen" navigation needed here (main.dart already swaps to
+  /// IncomingCallScreen the moment CallManager's status changes). This
+  /// only needs to (a) ensure a connection exists, and (b) for
+  /// [autoAccept] (the notification's "Accept" action specifically, not
+  /// a plain body tap), arm CallManager to answer the moment that offer
+  /// actually arrives.
+  Future<void> handleIncomingCallNotificationTap(String peer,
+      {required bool autoAccept}) async {
+    if (!connected) {
+      final (name, server) = await savedSettings();
+      if (server == null) return; // never connected on this device
+      try {
+        await connect(server, displayName: name ?? '');
+      } catch (_) {
+        return;
+      }
+    } else {
+      unawaited(ensureConnected());
+    }
+    if (autoAccept) _callManager.armAutoAccept(peer);
+  }
+
   /// Call whenever the app returns to the foreground. There is no push
   /// notification service, so a socket Android killed while the app was
   /// backgrounded (Doze / background network restrictions) stays dead
@@ -440,7 +468,10 @@ class AppState extends ChangeNotifier {
         case WireKind.chat:
           db.addContact(from);
           db.saveMessage(from,
-              outgoing: false, body: payload.text ?? '', msgId: payload.id);
+              outgoing: false,
+              body: payload.text ?? '',
+              msgId: payload.id,
+              replyToMsgId: payload.replyToId);
           // Receipts are E2E-encrypted like everything else. Read implies
           // delivered on the sender side, so an open chat sends only read.
           if (payload.id != null) {
@@ -455,6 +486,10 @@ class AppState extends ChangeNotifier {
           db.applyReceipt(payload.ids, MessageStatus.delivered);
         case WireKind.read:
           db.applyReceipt(payload.ids, MessageStatus.read);
+        case WireKind.deleted:
+          // v1.1: the peer deleted (one of) their own message(s) -- tombstone
+          // our copy too. No receipt/ack needed, same as delivered/read.
+          db.tombstoneMessages(payload.ids);
         case WireKind.media:
           db.addContact(from);
           db.saveMediaMessage(
@@ -520,7 +555,11 @@ class AppState extends ChangeNotifier {
       final payload = WirePayload.decode(plaintext);
       if (payload.kind != WireKind.chat) return;
       db.saveMessage(groupId,
-          outgoing: false, body: payload.text ?? '', msgId: payload.id, senderId: from);
+          outgoing: false,
+          body: payload.text ?? '',
+          msgId: payload.id,
+          senderId: from,
+          replyToMsgId: payload.replyToId);
       // No delivered/read receipts for group messages (deliberate v1
       // scope decision — per-member receipt tracking in a group is a
       // real UI+data-model expansion, not just wiring up what 1:1 already
@@ -948,7 +987,9 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<void> sendMessage(String peer, String text) async {
+  /// [replyToId] (v1.1): msg_id of the message being replied to/quoted —
+  /// see WirePayload.chat's docstring.
+  Future<void> sendMessage(String peer, String text, {String? replyToId}) async {
     final signal = _signal;
     final relay = _relay;
     final db = _db;
@@ -958,11 +999,58 @@ class AppState extends ChangeNotifier {
     if (db.isBlocked(peer)) {
       throw StateError('Cannot message a blocked contact — unblock them first');
     }
-    final payload = WirePayload.chat(text);
+    final payload = WirePayload.chat(text, replyToId: replyToId);
     final envelope = await signal.encrypt(peer, payload.encode());
     relay.sendMessage(peer, envelope);
-    db.saveMessage(peer, outgoing: true, body: text, msgId: payload.id);
+    db.saveMessage(peer,
+        outgoing: true, body: text, msgId: payload.id, replyToMsgId: replyToId);
     notifyListeners();
+  }
+
+  /// v1.1: deletes [message] for both sides ("delete for everyone") —
+  /// only ever your own outgoing messages, enforced here rather than
+  /// just left to the UI to not offer the option, so a buggy/modified
+  /// caller can't silently tombstone someone else's message. Tombstones
+  /// the LOCAL row immediately (never blocked on the peer notification
+  /// succeeding — same fire-and-forget shape [sendMessage] has for its
+  /// own relay.sendMessage call) and removes any cached local media file
+  /// so a stale decrypted file isn't left behind once the row no longer
+  /// references it.
+  Future<void> deleteMessage(String peer, ChatMessage message) async {
+    final signal = _signal;
+    final relay = _relay;
+    final db = _db;
+    if (signal == null || relay == null || db == null) {
+      throw StateError('Not connected');
+    }
+    if (!message.outgoing) {
+      throw StateError('Can only delete your own messages');
+    }
+    final msgId = message.msgId;
+    if (msgId == null) {
+      throw StateError('This message cannot be deleted');
+    }
+    final localPath = message.mediaLocalPath;
+    if (localPath != null) {
+      try {
+        final f = File(localPath);
+        if (await f.exists()) await f.delete();
+      } catch (e) {
+        debugPrint('AppState.deleteMessage: failed to remove local media file: $e');
+      }
+    }
+    db.tombstoneMessages([msgId]);
+    notifyListeners();
+    try {
+      final envelope = await signal.encrypt(peer, WirePayload.deleted([msgId]).encode());
+      relay.sendMessage(peer, envelope);
+    } catch (e) {
+      debugPrint('AppState.deleteMessage: failed to notify $peer for $msgId: $e');
+      // Local delete already happened and already notified listeners
+      // above -- the peer just won't find out this time. Not retried,
+      // same best-effort shape as sendMessage's fire-and-forget relay
+      // send.
+    }
   }
 
   // --- Feature D: group messaging ------------------------------------------

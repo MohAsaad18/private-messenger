@@ -31,16 +31,32 @@ class WirePayload {
     this.groupKeyDistB64,
     this.profileDisplayName,
     this.profileBio,
+    this.replyToId,
   });
 
-  factory WirePayload.chat(String text) =>
-      WirePayload._(WireKind.chat, id: newMessageId(), text: text);
+  /// [replyToId] (v1.1): the msg_id of the message being replied to/
+  /// quoted, or null for an ordinary message. Just a reference — the
+  /// quoted text itself is NOT re-sent; the recipient resolves it against
+  /// their own copy of that earlier message (which they must already
+  /// have, having sent or received it) when rendering.
+  factory WirePayload.chat(String text, {String? replyToId}) => WirePayload._(
+      WireKind.chat, id: newMessageId(), text: text, replyToId: replyToId);
 
   factory WirePayload.delivered(List<String> messageIds) =>
       WirePayload._(WireKind.delivered, ids: messageIds);
 
   factory WirePayload.read(List<String> messageIds) =>
       WirePayload._(WireKind.read, ids: messageIds);
+
+  /// v1.1: "delete for everyone" -- tells the recipient to tombstone
+  /// their copy of these msg_ids too. Only ever sent for messages you
+  /// yourself sent (see AppState.deleteMessage) -- there's nothing
+  /// stopping a modified client from sending one for someone else's
+  /// message id, but the recipient only acts on it locally (see
+  /// LocalDatabase.tombstoneMessages), so at worst a malicious peer can
+  /// make their OWN messages disappear from your view, never yours.
+  factory WirePayload.deleted(List<String> messageIds) =>
+      WirePayload._(WireKind.deleted, ids: messageIds);
 
   /// Feature B: the whole payload carried through the Signal-encrypted
   /// channel is just this small key+metadata bundle — the attachment's
@@ -200,10 +216,19 @@ class WirePayload {
   final String? profileDisplayName;
   final String? profileBio;
 
+  // v1.1 reply/quote — chat only. See WirePayload.chat's docstring.
+  final String? replyToId;
+
   String encode() => jsonEncode(switch (kind) {
-        WireKind.chat => {'kind': 'chat', 'id': id, 'text': text},
+        WireKind.chat => {
+            'kind': 'chat',
+            'id': id,
+            'text': text,
+            if (replyToId != null) 'replyTo': replyToId,
+          },
         WireKind.delivered => {'kind': 'delivered', 'ids': ids},
         WireKind.read => {'kind': 'read', 'ids': ids},
+        WireKind.deleted => {'kind': 'deleted', 'ids': ids},
         WireKind.media => {
             'kind': 'media',
             'id': id,
@@ -266,12 +291,17 @@ class WirePayload {
         switch (map['kind']) {
           case 'chat':
             return WirePayload._(WireKind.chat,
-                id: map['id'] as String?, text: (map['text'] as String?) ?? '');
+                id: map['id'] as String?,
+                text: (map['text'] as String?) ?? '',
+                replyToId: map['replyTo'] as String?);
           case 'delivered':
             return WirePayload._(WireKind.delivered,
                 ids: (map['ids'] as List).cast<String>());
           case 'read':
             return WirePayload._(WireKind.read,
+                ids: (map['ids'] as List).cast<String>());
+          case 'deleted':
+            return WirePayload._(WireKind.deleted,
                 ids: (map['ids'] as List).cast<String>());
           case 'media':
             return WirePayload._(
@@ -343,6 +373,7 @@ enum WireKind {
   chat,
   delivered,
   read,
+  deleted,
   media,
   groupInvite,
   groupKeyDistribution,

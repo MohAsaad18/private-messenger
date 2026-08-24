@@ -122,6 +122,14 @@ class LocalDatabase implements ProtocolStorage {
       'ALTER TABLE contacts ADD COLUMN their_display_name TEXT',
       'ALTER TABLE contacts ADD COLUMN their_bio TEXT',
       'ALTER TABLE contacts ADD COLUMN their_photo_path TEXT',
+      // v1.1: delete + reply/quote. `deleted` tombstones a row (body
+      // cleared, media cleared) rather than removing it outright -- see
+      // LocalDatabase.tombstoneMessages. `reply_to_msg_id` is the
+      // msg_id (not row id) of the quoted message, since it must survive
+      // being carried over the wire to the other device -- see
+      // WirePayload.chat's replyToId field.
+      'ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE messages ADD COLUMN reply_to_msg_id TEXT',
     ]) {
       try {
         db.execute(ddl);
@@ -159,7 +167,8 @@ class LocalDatabase implements ProtocolStorage {
           media_id TEXT, media_type TEXT, media_key TEXT, media_nonce TEXT,
           media_file_name TEXT, media_duration_ms INTEGER,
           media_local_path TEXT, media_expired INTEGER NOT NULL DEFAULT 0,
-          sender_id TEXT);
+          sender_id TEXT, deleted INTEGER NOT NULL DEFAULT 0,
+          reply_to_msg_id TEXT);
         CREATE TABLE self_profile (
           id INTEGER PRIMARY KEY CHECK (id = 0),
           display_name TEXT, photo_path TEXT, bio TEXT);
@@ -485,10 +494,14 @@ class LocalDatabase implements ProtocolStorage {
   /// outgoing messages (always self). See ChatMessage.senderId and
   /// GroupChatScreen, which is the only reader that needs this.
   void saveMessage(String peer,
-          {required bool outgoing, required String body, String? msgId, String? senderId}) =>
+          {required bool outgoing,
+          required String body,
+          String? msgId,
+          String? senderId,
+          String? replyToMsgId}) =>
       _db.execute(
-          'INSERT INTO messages (peer, outgoing, body, ts, msg_id, sender_id) '
-          'VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO messages (peer, outgoing, body, ts, msg_id, sender_id, reply_to_msg_id) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?)',
           [
             peer,
             outgoing ? 1 : 0,
@@ -496,6 +509,7 @@ class LocalDatabase implements ProtocolStorage {
             DateTime.now().millisecondsSinceEpoch,
             msgId,
             senderId,
+            replyToMsgId,
           ]);
 
   /// Like [saveMessage] but for a media attachment (Feature B) — [body] is
@@ -601,7 +615,8 @@ class LocalDatabase implements ProtocolStorage {
         for (final row in _db.select(
             'SELECT id, outgoing, body, ts, msg_id, status, media_id, '
             'media_type, media_key, media_nonce, media_file_name, '
-            'media_duration_ms, media_local_path, media_expired, sender_id '
+            'media_duration_ms, media_local_path, media_expired, sender_id, '
+            'deleted, reply_to_msg_id '
             'FROM messages WHERE peer = ? ORDER BY id',
             [peer]))
           ChatMessage(
@@ -621,8 +636,31 @@ class LocalDatabase implements ProtocolStorage {
             mediaLocalPath: row['media_local_path'] as String?,
             mediaExpired: (row['media_expired'] as int) == 1,
             senderId: row['sender_id'] as String?,
+            deleted: (row['deleted'] as int) == 1,
+            replyToMsgId: row['reply_to_msg_id'] as String?,
           ),
       ];
+
+  /// v1.1: tombstones the message(s) with the given [msgIds] -- body
+  /// cleared, `deleted` flagged, any media reference cleared too (a
+  /// cached local file, if any, is the caller's responsibility to
+  /// delete first -- same division of labor as [markMediaExpired]).
+  /// Matches purely on msg_id, regardless of outgoing/incoming, since
+  /// it's used both for "I deleted my own outgoing message" and "the
+  /// peer told me they deleted theirs" (WireKind.deleted, applied to our
+  /// INCOMING copy) -- see AppState.deleteMessage / the WireKind.deleted
+  /// case in _onIncoming.
+  void tombstoneMessages(List<String> msgIds) {
+    if (msgIds.isEmpty) return;
+    final marks = List.filled(msgIds.length, '?').join(',');
+    _db.execute(
+        'UPDATE messages SET body = ?, deleted = 1, media_id = NULL, '
+        'media_type = NULL, media_key = NULL, media_nonce = NULL, '
+        'media_file_name = NULL, media_duration_ms = NULL, '
+        'media_local_path = NULL, media_expired = 0 '
+        'WHERE msg_id IN ($marks)',
+        ['', ...msgIds]);
+  }
 }
 
 /// A local group record (Feature D) — see LocalDatabase's group methods.
@@ -664,6 +702,8 @@ class ChatMessage {
     this.mediaLocalPath,
     this.mediaExpired = false,
     this.senderId,
+    this.deleted = false,
+    this.replyToMsgId,
   });
 
   final int rowId;
@@ -672,6 +712,17 @@ class ChatMessage {
   final DateTime timestamp;
   final String? msgId;
   final MessageStatus status;
+
+  /// v1.1: true once this message has been deleted (by you, or by the
+  /// peer telling you they deleted theirs) -- [body] is cleared to ''
+  /// when this is set; render "[deleted]" rather than an empty bubble.
+  final bool deleted;
+
+  /// v1.1: msg_id of the message this one is replying to/quoting, or
+  /// null for an ordinary (non-reply) message. Resolve it against the
+  /// same peer's message list to render the quoted snippet -- see
+  /// ChatScreen.
+  final String? replyToMsgId;
 
   /// Feature B: non-null exactly when this message is a media attachment
   /// (image/voice/file) rather than plain text — see MediaService and

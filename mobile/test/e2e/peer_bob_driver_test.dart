@@ -85,6 +85,8 @@ void main() {
           stdout.writeln('[peer] phone marked ${payload.ids} DELIVERED (our message)');
         case WireKind.read:
           stdout.writeln('[peer] phone marked ${payload.ids} READ (our message)');
+        case WireKind.deleted:
+          stdout.writeln('[peer] phone deleted ${payload.ids} (our message)');
         case WireKind.media:
           stdout.writeln('[peer] received media attachment from $from '
               '(type=${payload.mediaType}, id=${payload.mediaId}) — this manual '

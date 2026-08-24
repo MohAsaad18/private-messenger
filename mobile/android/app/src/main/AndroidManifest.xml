@@ -20,6 +20,15 @@
          triggers the actual OS prompt for this; the manifest entry alone
          only makes the prompt possible, not automatic. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- v1.1: call push notifications. USE_FULL_SCREEN_INTENT lets the
+         "calls" channel's notification (see push_notification_service.dart)
+         present as a full-screen incoming-call UI over the lock screen
+         instead of just a collapsed tray notification; VIBRATE backs its
+         distinctive vibration pattern. Neither requires a runtime prompt
+         (unlike POST_NOTIFICATIONS above) on the Android versions this app
+         targets. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"

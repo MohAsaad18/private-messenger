@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/generated/app_localizations.dart';
@@ -149,10 +150,42 @@ class _FullScreenImage extends StatelessWidget {
   const _FullScreenImage({required this.path});
   final String path;
 
+  /// v1.1: saves this already-decrypted local file to the device gallery
+  /// (a plain "Amaan" album, alongside the system camera roll) — works
+  /// identically for sent and received images since both end up as a
+  /// decrypted file at [path] either way (see MediaService). Never
+  /// re-uploads or re-encrypts anything; this is purely "copy the bytes
+  /// already on disk into Photos."
+  Future<void> _save(BuildContext context) async {
+    final loc = AppLocalizations.of(context)!;
+    try {
+      await Gal.putImage(path, album: 'Amaan');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(loc.chatSavedToGallery)));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(loc.chatSaveToGalleryFailed(e.toString()))));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, iconTheme: const IconThemeData(color: Colors.white)),
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          iconTheme: const IconThemeData(color: Colors.white),
+          actions: [
+            IconButton(
+              tooltip: AppLocalizations.of(context)!.chatSaveToGalleryAction,
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () => _save(context),
+            ),
+          ],
+        ),
         body: Center(child: InteractiveViewer(child: Image.file(File(path)))),
       );
 }

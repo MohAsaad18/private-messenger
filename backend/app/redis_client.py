@@ -149,6 +149,47 @@ async def is_online(user_id: str) -> bool:
         return False
 
 
+async def queue_call_offer(user_id: str, payload_json: str, ttl_seconds: int = 45) -> None:
+    """v1.1 (call push notifications): a short-lived queue for a single
+    pending call 'offer' signal to a recipient who's offline/backgrounded
+    right now — long enough to cover push-notification latency plus the
+    recipient reconnecting, short enough that a stale offer (the caller
+    already gave up ringing) is never delivered as a phantom incoming
+    call later. Deliberately Redis (TTL-based, self-expiring) rather than
+    a Postgres table like OfflineMessage — a call offer's usefulness has
+    a natural, short expiry that a permanent-until-delivered queue isn't
+    the right shape for. Only ever holds ONE pending offer per user (a
+    second call while one is already queued overwrites it) — matches
+    call_signaling's existing "one call at a time" assumption, same as
+    CallManager's busy/hangup handling on the mobile side.
+
+    Best-effort like everything else in this module: if Redis is
+    unreachable, the offer simply isn't queued (same as today's
+    drop-when-offline behavior) — see [pop_call_offer]."""
+    try:
+        await get_redis().set(f"callqueue:{user_id}", payload_json, ex=ttl_seconds)
+    except Exception as e:
+        logger.warning("Redis unreachable for queue_call_offer(%s): %s", user_id, e)
+
+
+async def pop_call_offer(user_id: str) -> str | None:
+    """Retrieves and clears any call offer queued for [user_id] (e.g. on
+    reconnect) — the JSON string originally passed to [queue_call_offer],
+    ready to send straight back over the socket. Returns None if there
+    isn't one (never queued, already delivered, expired, or Redis
+    unreachable)."""
+    try:
+        r = get_redis()
+        key = f"callqueue:{user_id}"
+        payload = await r.get(key)
+        if payload is not None:
+            await r.delete(key)
+        return payload
+    except Exception as e:
+        logger.warning("Redis unreachable for pop_call_offer(%s): %s", user_id, e)
+        return None
+
+
 async def get_last_seen(user_id: str) -> float | None:
     """Unix timestamp of this user's last set_offline() call, or None if
     they've never disconnected on this Redis instance (never connected

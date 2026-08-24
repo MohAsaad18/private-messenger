@@ -36,6 +36,8 @@ Future<void> main() async {
   final pushService = PushNotificationService();
   final appState = AppState(secureStore, callManager, pushService);
   pushService.onNotificationTap = appState.handleNotificationTap;
+  pushService.onIncomingCallNotification = (peer, autoAccept) =>
+      unawaited(appState.handleIncomingCallNotificationTap(peer, autoAccept: autoAccept));
 
   try {
     // Feature A (push notifications): no google-services.json yet means

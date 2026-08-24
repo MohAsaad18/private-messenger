@@ -19,6 +19,37 @@ void main() {
       final b = WirePayload.chat('x');
       expect(a.id, isNot(b.id));
     });
+
+    test('v1.1: round-trips a reply/quote reference', () {
+      final p = WirePayload.chat('sounds good', replyToId: 'abc1234567890xyz');
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.chat);
+      expect(decoded.text, 'sounds good');
+      expect(decoded.replyToId, 'abc1234567890xyz');
+    });
+
+    test('v1.1: replyToId is null (and omitted from the wire form) when absent', () {
+      final p = WirePayload.chat('no reply here');
+      expect(p.replyToId, isNull);
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.replyToId, isNull);
+    });
+  });
+
+  group('WirePayload v1.1 deleted (delete for everyone)', () {
+    test('round-trips message ids', () {
+      final p = WirePayload.deleted(['id1', 'id2']);
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.deleted);
+      expect(decoded.ids, ['id1', 'id2']);
+    });
+
+    test('round-trips a single id', () {
+      final p = WirePayload.deleted(['solo']);
+      final decoded = WirePayload.decode(p.encode());
+      expect(decoded.kind, WireKind.deleted);
+      expect(decoded.ids, ['solo']);
+    });
   });
 
   group('WirePayload receipts', () {

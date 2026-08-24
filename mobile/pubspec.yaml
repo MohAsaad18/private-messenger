@@ -78,6 +78,13 @@ dependencies:
   # key exchanged over the Signal channel rather than the Double Ratchet
   # directly.
   cryptography: ^2.7.0
+  # v1.1: saves a DECRYPTED image (already plaintext bytes on disk, post
+  # MediaService.downloadAndDecrypt) to the device's Photos/gallery app.
+  # Handles Android's scoped-storage MediaStore API itself — no manual
+  # WRITE_EXTERNAL_STORAGE/READ_MEDIA_IMAGES manifest entries needed, its
+  # own bundled Android manifest merges in whatever the target API level
+  # requires.
+  gal: ^2.3.0
 
 dev_dependencies:
   flutter_test:
