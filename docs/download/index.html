@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Amaan</title>
+<meta name="description" content="Download the Amaan APK — end-to-end encrypted messaging and calls.">
+<link rel="icon" href="../assets/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F6EFE0;
+    --surface: #FFFFFF;
+    --surface-alt: #EEE3CB;
+    --text: #1B2422;
+    --text-muted: #6E6A5C;
+    --primary: #0E4B45;
+    --gold: #B8892F;
+    --maroon: #7A2E2E;
+    --divider: #E4DCC4;
+    --shadow: 0 20px 50px -20px rgba(14,75,69,0.35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0A1512;
+      --surface: #10201C;
+      --surface-alt: #152722;
+      --text: #EDE6D3;
+      --text-muted: #93998E;
+      --primary: #2A8677;
+      --gold: #D4AF37;
+      --maroon: #B25A4E;
+      --divider: #1D2F29;
+      --shadow: 0 25px 60px -20px rgba(0,0,0,0.6);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 48px 20px 32px;
+  }
+  main {
+    width: 100%;
+    max-width: 460px;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    margin-bottom: 28px;
+  }
+  .brand img {
+    width: 64px;
+    height: 64px;
+    margin-bottom: 12px;
+  }
+  .wordmark {
+    font-family: 'Cairo', sans-serif;
+    font-weight: 800;
+    font-size: 28px;
+    letter-spacing: 0.5px;
+  }
+  .wordmark span { color: var(--gold); }
+  .tagline {
+    font-size: 12px;
+    color: var(--text-muted);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    margin-top: 4px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: 20px;
+    padding: 32px 28px;
+    box-shadow: var(--shadow);
+    text-align: center;
+  }
+  h1 {
+    font-family: 'Cairo', sans-serif;
+    font-size: 24px;
+    font-weight: 700;
+    margin: 0 0 6px;
+  }
+  .version-badge {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    background: var(--surface-alt);
+    color: var(--gold);
+    border-radius: 999px;
+    padding: 4px 12px;
+    margin-bottom: 14px;
+  }
+  .description {
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 0 0 24px;
+  }
+  .download-btn {
+    display: block;
+    width: 100%;
+    background: var(--primary);
+    color: var(--bg);
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 16px;
+    padding: 16px 20px;
+    border-radius: 999px;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+  }
+  .download-btn:hover { opacity: 0.92; }
+  .download-btn:active { transform: scale(0.98); }
+  .file-meta {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin: 12px 0 0;
+  }
+  .install-note {
+    font-size: 12px;
+    color: var(--text-muted);
+    background: var(--surface-alt);
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-top: 16px;
+    text-align: start;
+    line-height: 1.5;
+  }
+  .links-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .links-row a {
+    flex: 1;
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--primary);
+    text-decoration: none;
+    border: 1px solid var(--divider);
+    border-radius: 999px;
+    padding: 10px 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    .links-row a { color: var(--gold); }
+  }
+
+  details.verify {
+    margin-top: 18px;
+    text-align: start;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  details.verify summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text);
+  }
+  details.verify pre {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    background: var(--surface-alt);
+    border-radius: 10px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 8px 0 0;
+  }
+
+  .qr-section {
+    margin-top: 28px;
+    padding-top: 24px;
+    border-top: 1px solid var(--divider);
+  }
+  .qr-section p {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin: 0 0 12px;
+  }
+  .qr-code {
+    width: 168px;
+    margin: 0 auto;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--divider);
+  }
+  .qr-code svg { display: block; width: 100%; height: auto; }
+  .qr-url {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    margin-top: 10px;
+    word-break: break-all;
+  }
+
+  footer {
+    text-align: center;
+    margin-top: 24px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <img src="../assets/logo.png" alt="Amaan logo">
+    <div class="wordmark">Am<span>aan</span></div>
+    <div class="tagline">private by design</div>
+  </div>
+
+  <div class="card">
+    <h1>Download Amaan</h1>
+    <div class="version-badge" id="version">v1.1</div>
+    <p class="description">
+      End-to-end encrypted messaging and voice calls. The server never sees
+      your messages or hears your calls — see
+      <a href="https://github.com/MohAsaad18/private-messenger/blob/master/SECURITY.md">SECURITY.md</a>
+      for how.
+    </p>
+
+    <a class="download-btn"
+       href="https://github.com/MohAsaad18/private-messenger/releases/latest/download/app-release.apk"
+       rel="noopener">
+      ⬇ Download APK
+    </a>
+    <p class="file-meta">Android · ~108&nbsp;MB · always the latest release</p>
+
+    <p class="install-note">
+      This is a direct APK, not a Play Store install — Android will warn
+      about installing from an unknown source the first time; that's
+      expected for an app distributed this way, not a sign of a problem.
+    </p>
+
+    <div class="links-row">
+      <a href="https://github.com/MohAsaad18/private-messenger" rel="noopener">View on GitHub</a>
+      <a href="https://github.com/MohAsaad18/private-messenger/releases" rel="noopener">All releases</a>
+    </div>
+
+    <details class="verify">
+      <summary>Verify this build is genuinely from this project</summary>
+      <p style="margin:8px 0 0;">
+        Every release is signed with the same certificate. After downloading,
+        confirm the fingerprint matches with
+        <a href="https://github.com/MohAsaad18/private-messenger/blob/master/INSTALL.md">apksigner</a>:
+      </p>
+      <pre>apksigner verify --print-certs app-release.apk</pre>
+      <p style="margin:8px 0 0;">Expect SHA-256:</p>
+      <pre>bca36ba31d35d130957a897b98dd569eb62f0a2bc8e083619854215e20c11c9f</pre>
+    </details>
+
+    <div class="qr-section">
+      <p>Scan to open this page on another device:</p>
+      <div class="qr-code">
+<svg xmlns="http://www.w3.org/2000/svg" width="450" height="450" class="segno"><g transform="scale(10)"><path fill="#f6efe0" d="M0 0h45v45h-45z"/><path class="qrline" stroke="#0e4b45" d="M2 2.5h7m2 0h2m1 0h1m1 0h1m1 0h1m4 0h3m1 0h2m3 0h1m3 0h7m-41 1h1m5 0h1m2 0h1m3 0h5m1 0h1m2 0h5m2 0h1m1 0h1m2 0h1m5 0h1m-41 1h1m1 0h3m1 0h1m1 0h1m2 0h1m2 0h1m1 0h2m2 0h1m3 0h3m4 0h2m1 0h1m1 0h3m1 0h1m-41 1h1m1 0h3m1 0h1m1 0h2m1 0h4m4 0h3m1 0h1m2 0h4m1 0h1m2 0h1m1 0h3m1 0h1m-41 1h1m1 0h3m1 0h1m2 0h1m2 0h1m3 0h1m1 0h1m2 0h1m8 0h2m2 0h1m1 0h3m1 0h1m-41 1h1m5 0h1m2 0h3m2 0h3m2 0h1m2 0h2m2 0h1m2 0h1m4 0h1m5 0h1m-41 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-28 1h2m1 0h1m2 0h2m1 0h2m3 0h2m2 0h2m-30 1h2m1 0h2m2 0h1m1 0h1m1 0h1m1 0h2m3 0h1m4 0h1m1 0h2m7 0h2m-38 1h5m4 0h1m1 0h2m2 0h3m1 0h1m1 0h1m2 0h1m1 0h1m2 0h2m1 0h1m1 0h2m2 0h1m-40 1h2m1 0h2m1 0h2m2 0h1m1 0h1m2 0h1m2 0h1m1 0h1m1 0h1m1 0h1m1 0h4m4 0h1m1 0h1m1 0h1m-38 1h1m2 0h2m1 0h1m1 0h2m1 0h1m2 0h2m2 0h2m1 0h4m1 0h3m1 0h3m1 0h3m1 0h2m-39 1h7m1 0h1m1 0h8m1 0h1m3 0h1m1 0h2m3 0h1m1 0h2m4 0h1m-41 1h1m1 0h1m2 0h1m1 0h3m3 0h1m2 0h3m1 0h2m1 0h2m3 0h1m1 0h1m2 0h4m1 0h3m-41 1h1m1 0h1m2 0h5m2 0h1m2 0h1m2 0h1m1 0h1m5 0h1m1 0h1m2 0h1m1 0h2m2 0h1m2 0h1m-41 1h6m2 0h1m2 0h6m1 0h1m1 0h1m1 0h6m5 0h1m1 0h1m2 0h1m1 0h1m-41 1h2m1 0h1m2 0h1m2 0h2m2 0h3m5 0h3m7 0h3m3 0h1m1 0h1m-40 1h1m1 0h1m1 0h2m2 0h2m1 0h1m1 0h3m2 0h2m2 0h1m1 0h4m1 0h1m1 0h3m2 0h1m-37 1h1m2 0h1m2 0h1m1 0h1m2 0h1m3 0h1m1 0h1m1 0h1m1 0h1m4 0h2m1 0h3m2 0h4m2 0h1m-41 1h1m1 0h1m2 0h1m4 0h5m2 0h1m1 0h3m1 0h2m3 0h1m2 0h1m1 0h2m1 0h1m1 0h2m-40 1h4m1 0h2m1 0h4m4 0h2m1 0h4m2 0h5m4 0h1m2 0h4m-41 1h2m3 0h1m1 0h1m1 0h5m7 0h1m1 0h2m1 0h2m1 0h3m3 0h2m1 0h1m-38 1h1m3 0h2m5 0h1m2 0h1m1 0h1m1 0h1m3 0h1m3 0h2m3 0h1m2 0h2m-37 1h4m3 0h2m1 0h9m2 0h3m1 0h1m2 0h2m2 0h1m1 0h1m1 0h1m2 0h1m-39 1h2m2 0h5m3 0h4m8 0h2m4 0h2m1 0h2m1 0h1m2 0h1m-40 1h2m11 0h2m1 0h2m3 0h7m1 0h1m1 0h1m1 0h3m1 0h1m1 0h1m-41 1h1m1 0h1m1 0h3m1 0h1m1 0h1m2 0h3m2 0h2m1 0h5m1 0h1m1 0h4m1 0h1m2 0h1m2 0h1m-41 1h2m1 0h1m3 0h5m1 0h1m2 0h1m1 0h5m5 0h1m1 0h2m1 0h1m1 0h5m-40 1h1m2 0h2m1 0h1m3 0h4m1 0h2m2 0h2m3 0h4m2 0h3m2 0h1m1 0h1m-38 1h1m2 0h2m2 0h2m2 0h7m1 0h1m3 0h1m2 0h1m1 0h5m2 0h2m2 0h1m-40 1h2m3 0h2m2 0h2m2 0h3m1 0h2m1 0h2m5 0h2m1 0h4m1 0h2m1 0h1m1 0h1m-41 1h2m1 0h1m6 0h3m5 0h1m1 0h1m4 0h1m8 0h1m2 0h4m-41 1h5m1 0h1m3 0h1m3 0h4m1 0h1m3 0h1m1 0h1m1 0h3m2 0h5m1 0h1m-31 1h4m1 0h2m1 0h1m1 0h4m3 0h1m1 0h1m4 0h1m3 0h1m-37 1h7m1 0h2m6 0h1m1 0h3m2 0h3m1 0h3m1 0h2m1 0h1m1 0h3m-39 1h1m5 0h1m3 0h1m1 0h1m2 0h1m1 0h2m1 0h1m1 0h1m1 0h7m1 0h1m3 0h2m1 0h2m-41 1h1m1 0h3m1 0h1m1 0h1m1 0h2m2 0h1m1 0h1m4 0h1m4 0h11m2 0h2m-41 1h1m1 0h3m1 0h1m1 0h1m1 0h1m2 0h1m1 0h1m2 0h3m2 0h2m1 0h5m1 0h1m2 0h1m3 0h2m-41 1h1m1 0h3m1 0h1m4 0h5m1 0h1m1 0h4m3 0h3m1 0h1m2 0h1m1 0h2m1 0h3m-41 1h1m5 0h1m4 0h2m1 0h3m1 0h2m1 0h1m1 0h1m2 0h2m2 0h2m4 0h3m1 0h1m-41 1h7m2 0h1m1 0h4m1 0h2m1 0h3m1 0h2m6 0h2m3 0h1"/></g></svg>
+      </div>
+      <div class="qr-url">https://mohasaad18.github.io/private-messenger/download</div>
+    </div>
+  </div>
+
+  <footer>
+    MIT licensed · not affiliated with Signal or WhatsApp<br>
+    <a href="https://github.com/MohAsaad18/private-messenger">github.com/MohAsaad18/private-messenger</a>
+  </footer>
+</main>
+
+<script>
+  // Best-effort only: shows the actual latest release tag instead of the
+  // static fallback above, so this page never goes stale after a new
+  // release — the download button itself doesn't depend on this (it
+  // always uses GitHub's own /releases/latest/download/ redirect, which
+  // works with JS disabled too).
+  fetch('https://api.github.com/repos/MohAsaad18/private-messenger/releases/latest')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (data && data.tag_name) {
+        document.getElementById('version').textContent = data.tag_name;
+      }
+    })
+    .catch(function () { /* keep the static fallback */ });
+</script>
+</body>
+</html>
