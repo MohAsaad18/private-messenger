@@ -24,6 +24,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 class SecureStore {
   final _secureStorage = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    // Readable after the first unlock (a call can be declined from a
+    // locked phone) and never copied to another device or iCloud backup.
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
   );
 
   static const _kDbKey = 'db.key.hex';

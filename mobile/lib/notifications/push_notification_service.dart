@@ -51,6 +51,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await local.initialize(
     const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(
+        // Permission is asked later, via requestPermissionAndGetToken.
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      ),
     ),
     onDidReceiveNotificationResponse: notificationResponseHandler,
     onDidReceiveBackgroundNotificationResponse: notificationResponseHandler,
@@ -211,6 +217,12 @@ class PushNotificationService {
       await _local.initialize(
         const InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          iOS: DarwinInitializationSettings(
+            // Permission is asked later, via requestPermissionAndGetToken.
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
         ),
         onDidReceiveNotificationResponse: _handleResponse,
         onDidReceiveBackgroundNotificationResponse: notificationResponseHandler,

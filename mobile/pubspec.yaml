@@ -97,7 +97,9 @@ dev_dependencies:
 # Regenerate with: dart run flutter_launcher_icons
 flutter_launcher_icons:
   android: true
-  ios: false
+  ios: true
+  # App Store icons may not have transparency.
+  remove_alpha_ios: true
   image_path: "assets/icon/app_icon.png"
   adaptive_icon_background: "#0E4B45"
   adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"

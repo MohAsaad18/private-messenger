@@ -53,6 +53,28 @@ at rest with SQLCipher. Long-term private key material (your Signal
 identity key, the database encryption key) is stored in the OS
 keystore — Android Keystore / iOS Keychain — never in a plain file.
 
+## Device authentication
+
+Your user ID is something you share, so knowing it is not enough to act as
+you. Each device signs a one-time server challenge with an Ed25519 key
+derived from its identity key (a recovery phrase restores it). The first
+key to authenticate for an ID owns it. Ownership is required to register
+keys, receive your messages and call signaling, set your push token, edit
+your profile, upload attachments as you, or decline your calls.
+
+Limits you should know:
+
+- **Grace period.** Unless the server runs with `AUTH_REQUIRED=true`, an
+  ID that has *never* authenticated (an older app version) is still open
+  to anyone who knows it.
+- **First key wins.** If someone else authenticates for your ID before you
+  ever do, they own it. Update promptly; if an ID of yours is already
+  public, switch to a new one.
+- **Still public to anyone with your ID:** your prekey bundle (fetching it
+  uses up one-time prekeys), presence/last-seen, and any profile you
+  published.
+- `/turn_credentials` requires no authentication.
+
 ## What the server sees
 
 - **Ciphertext only**, for messages, receipts, and call signaling — it
@@ -101,13 +123,10 @@ display name/bio/photo.
 ## Known limitations
 
 - **No safety-number / key-verification UI yet.** The app trusts a
-  contact's identity key on first use (trust-on-first-use, the same
-  model Signal launched with) but doesn't yet show a way to manually
-  verify that key out-of-band. A changed identity key is currently
-  accepted silently rather than flagged for confirmation. This is the
-  single biggest gap versus a mature Signal-Protocol client and is worth
-  weighing if you're relying on this for a threat model that includes
-  active MITM attempts.
+  contact's identity key on first use and rejects a different key after
+  that, but it can't show you why, let you compare keys out-of-band, or
+  accept a legitimate new key. First contact is still exposed to a
+  malicious or compromised server.
 - **No server-side backup — by design, but worth understanding.** The
   only way to recover your identity on a new device is a 39-word
   recovery phrase generated locally and shown once in Settings. There is

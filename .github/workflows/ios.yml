@@ -1,0 +1,52 @@
+# iOS can only be compiled on macOS. This builds an UNSIGNED app to prove
+# the iOS version compiles, and uploads it as an .ipa that still has to be
+# signed (Apple ID / developer account) before any iPhone will run it —
+# see docs/IOS.md.
+name: iOS build
+
+on:
+  push:
+    paths: ["mobile/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+
+      # If the plain system SQLite were linked instead of SQLCipher,
+      # PRAGMA key would be silently ignored and the message database
+      # would be unencrypted. Fail the build rather than ship that.
+      - name: Check SQLCipher is bundled
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          hits=$(grep -rail "sqlcipher" "$app/Frameworks" || true)
+          echo "$hits"
+          test -n "$hits"
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          cd dist && zip -qry amaan-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amaan-ios-unsigned
+          path: mobile/dist/amaan-unsigned.ipa
+          if-no-files-found: error
