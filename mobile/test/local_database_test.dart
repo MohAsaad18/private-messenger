@@ -98,7 +98,7 @@ void main() {
 
     test('tombstoneMessages clears the body and sets deleted', () {
       db.saveMessage('bob', outgoing: true, body: 'secret plan', msgId: 'm1');
-      db.tombstoneMessages(['m1']);
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: true);
       final m = db.messages('bob').single;
       expect(m.deleted, isTrue);
       expect(m.body, '');
@@ -114,7 +114,7 @@ void main() {
           mediaKey: 'k',
           mediaNonce: 'n',
           mediaLocalPath: '/tmp/cached.jpg');
-      db.tombstoneMessages(['m1']);
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: true);
       final m = db.messages('bob').single;
       expect(m.deleted, isTrue);
       expect(m.isMedia, isFalse);
@@ -124,7 +124,7 @@ void main() {
     test('tombstoneMessages targets only the matching msg_id among many', () {
       db.saveMessage('bob', outgoing: true, body: 'a', msgId: 'm1');
       db.saveMessage('bob', outgoing: true, body: 'b', msgId: 'm2');
-      db.tombstoneMessages(['m1']);
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: true);
       final msgs = db.messages('bob');
       expect(msgs[0].deleted, isTrue);
       expect(msgs[1].deleted, isFalse);
@@ -135,7 +135,7 @@ void main() {
       // Mirrors what happens when a WireKind.deleted arrives from a peer
       // for a message THEY sent us — see AppState._onIncoming.
       db.saveMessage('bob', outgoing: false, body: 'their message', msgId: 'm1');
-      db.tombstoneMessages(['m1']);
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: false);
       final m = db.messages('bob').single;
       expect(m.deleted, isTrue);
       expect(m.outgoing, isFalse);
@@ -143,14 +143,45 @@ void main() {
 
     test('tombstoneMessages with an empty list is a no-op', () {
       db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
-      db.tombstoneMessages([]);
+      db.tombstoneMessages([], peer: 'bob', outgoing: true);
       expect(db.messages('bob').single.deleted, isFalse);
     });
 
     test('tombstoneMessages with an unknown msg_id touches nothing', () {
       db.saveMessage('bob', outgoing: true, body: 'hi', msgId: 'm1');
-      db.tombstoneMessages(['does-not-exist']);
+      db.tombstoneMessages(['does-not-exist'], peer: 'bob', outgoing: true);
       expect(db.messages('bob').single.deleted, isFalse);
+    });
+
+    test('a peer-initiated delete cannot erase messages WE sent', () {
+      // The peer knows our message ids (they received them).
+      db.saveMessage('bob', outgoing: true, body: 'mine', msgId: 'm1');
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: false);
+      final m = db.messages('bob').single;
+      expect(m.deleted, isFalse);
+      expect(m.body, 'mine');
+    });
+
+    test('a delete from one peer cannot reach another conversation', () {
+      db.saveMessage('carol', outgoing: false, body: 'from carol', msgId: 'm1');
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: false);
+      expect(db.messages('carol').single.deleted, isFalse);
+    });
+
+    test('returns only the cached media paths of rows it tombstoned', () {
+      for (final (id, outgoing) in [('m1', false), ('m2', true)]) {
+        db.saveMediaMessage('bob',
+            outgoing: outgoing,
+            body: 'photo',
+            msgId: id,
+            mediaId: 'srv-$id',
+            mediaType: 'image',
+            mediaKey: 'k',
+            mediaNonce: 'n',
+            mediaLocalPath: '/tmp/$id.jpg');
+      }
+      expect(db.tombstoneMessages(['m1', 'm2'], peer: 'bob', outgoing: false),
+          ['/tmp/m1.jpg']);
     });
   });
 
@@ -180,7 +211,7 @@ void main() {
       db.saveMessage('bob', outgoing: true, body: 'original', msgId: 'm1');
       db.saveMessage('bob',
           outgoing: false, body: 'a reply', msgId: 'm2', replyToMsgId: 'm1');
-      db.tombstoneMessages(['m1']);
+      db.tombstoneMessages(['m1'], peer: 'bob', outgoing: true);
       final msgs = db.messages('bob');
       expect(msgs[0].deleted, isTrue);
       expect(msgs[1].replyToMsgId, 'm1');

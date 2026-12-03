@@ -641,25 +641,39 @@ class LocalDatabase implements ProtocolStorage {
           ),
       ];
 
-  /// v1.1: tombstones the message(s) with the given [msgIds] -- body
-  /// cleared, `deleted` flagged, any media reference cleared too (a
-  /// cached local file, if any, is the caller's responsibility to
-  /// delete first -- same division of labor as [markMediaExpired]).
-  /// Matches purely on msg_id, regardless of outgoing/incoming, since
-  /// it's used both for "I deleted my own outgoing message" and "the
-  /// peer told me they deleted theirs" (WireKind.deleted, applied to our
-  /// INCOMING copy) -- see AppState.deleteMessage / the WireKind.deleted
-  /// case in _onIncoming.
-  void tombstoneMessages(List<String> msgIds) {
-    if (msgIds.isEmpty) return;
+  /// v1.1: tombstones messages in ONE conversation, in ONE direction —
+  /// body cleared, `deleted` flagged, media reference cleared.
+  ///
+  /// [peer] and [outgoing] are the authorization check, not a convenience
+  /// filter: a msg_id alone proves nothing, since whoever receives a
+  /// message learns its id. A peer's WireKind.deleted must only ever
+  /// reach messages THEY sent us (`peer: from, outgoing: false`); our own
+  /// delete only reaches what we sent (`outgoing: true`).
+  ///
+  /// Returns the cached media file paths of the rows it tombstoned, which
+  /// the caller must delete from disk (the database no longer references
+  /// them afterwards).
+  List<String> tombstoneMessages(List<String> msgIds,
+      {required String peer, required bool outgoing}) {
+    if (msgIds.isEmpty) return const [];
     final marks = List.filled(msgIds.length, '?').join(',');
+    final where = 'peer = ? AND outgoing = ? AND msg_id IN ($marks)';
+    final args = <Object?>[peer, outgoing ? 1 : 0, ...msgIds];
+    final paths = [
+      for (final row in _db.select(
+          'SELECT media_local_path FROM messages '
+          'WHERE media_local_path IS NOT NULL AND $where',
+          args))
+        row['media_local_path'] as String,
+    ];
     _db.execute(
         'UPDATE messages SET body = ?, deleted = 1, media_id = NULL, '
         'media_type = NULL, media_key = NULL, media_nonce = NULL, '
         'media_file_name = NULL, media_duration_ms = NULL, '
         'media_local_path = NULL, media_expired = 0 '
-        'WHERE msg_id IN ($marks)',
-        ['', ...msgIds]);
+        'WHERE $where',
+        ['', ...args]);
+    return paths;
   }
 }
 

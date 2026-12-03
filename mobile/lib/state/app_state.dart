@@ -488,8 +488,11 @@ class AppState extends ChangeNotifier {
           db.applyReceipt(payload.ids, MessageStatus.read);
         case WireKind.deleted:
           // v1.1: the peer deleted (one of) their own message(s) -- tombstone
-          // our copy too. No receipt/ack needed, same as delivered/read.
-          db.tombstoneMessages(payload.ids);
+          // our copy too. Scoped to messages [from] sent us, so a peer can
+          // never erase ours or another conversation's. No receipt/ack
+          // needed, same as delivered/read.
+          await _deleteCachedMedia(
+              db.tombstoneMessages(payload.ids, peer: from, outgoing: false));
         case WireKind.media:
           db.addContact(from);
           db.saveMediaMessage(
@@ -1007,6 +1010,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Best-effort removal of decrypted attachment copies belonging to
+  /// messages that were just tombstoned.
+  Future<void> _deleteCachedMedia(List<String> paths) async {
+    for (final path in paths) {
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (e) {
+        debugPrint('AppState: failed to remove cached media file: $e');
+      }
+    }
+  }
+
   /// v1.1: deletes [message] for both sides ("delete for everyone") —
   /// only ever your own outgoing messages, enforced here rather than
   /// just left to the UI to not offer the option, so a buggy/modified
@@ -1030,17 +1046,9 @@ class AppState extends ChangeNotifier {
     if (msgId == null) {
       throw StateError('This message cannot be deleted');
     }
-    final localPath = message.mediaLocalPath;
-    if (localPath != null) {
-      try {
-        final f = File(localPath);
-        if (await f.exists()) await f.delete();
-      } catch (e) {
-        debugPrint('AppState.deleteMessage: failed to remove local media file: $e');
-      }
-    }
-    db.tombstoneMessages([msgId]);
+    final paths = db.tombstoneMessages([msgId], peer: peer, outgoing: true);
     notifyListeners();
+    await _deleteCachedMedia(paths);
     try {
       final envelope = await signal.encrypt(peer, WirePayload.deleted([msgId]).encode());
       relay.sendMessage(peer, envelope);

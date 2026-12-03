@@ -49,12 +49,10 @@ class WirePayload {
       WirePayload._(WireKind.read, ids: messageIds);
 
   /// v1.1: "delete for everyone" -- tells the recipient to tombstone
-  /// their copy of these msg_ids too. Only ever sent for messages you
-  /// yourself sent (see AppState.deleteMessage) -- there's nothing
-  /// stopping a modified client from sending one for someone else's
-  /// message id, but the recipient only acts on it locally (see
-  /// LocalDatabase.tombstoneMessages), so at worst a malicious peer can
-  /// make their OWN messages disappear from your view, never yours.
+  /// their copy of these msg_ids too. A modified client can put any id in
+  /// here, so the RECIPIENT enforces ownership: it only applies this to
+  /// messages that the sender of this payload sent them (see
+  /// LocalDatabase.tombstoneMessages).
   factory WirePayload.deleted(List<String> messageIds) =>
       WirePayload._(WireKind.deleted, ids: messageIds);
 
