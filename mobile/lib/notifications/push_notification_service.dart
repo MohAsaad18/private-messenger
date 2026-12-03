@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 
+import '../network/auth_client.dart';
 import '../storage/secure_store.dart';
 
 // Must match the channel ids PushNotificationService.initialize() creates
@@ -132,13 +133,15 @@ Future<void> notificationResponseHandler(NotificationResponse response) async {
     final calleeId = await secureStore.readKey('app.generated_id');
     final server = await secureStore.readKey('app.server_url');
     if (calleeId == null || server == null) return;
-    await http
-        .post(
-          Uri.parse('$server/call_decline'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'caller_id': callerId, 'callee_id': calleeId}),
-        )
-        .timeout(const Duration(seconds: 5));
+    final auth =
+        AuthClient(serverUrl: server, userId: calleeId, secureStore: secureStore);
+    await auth
+        .send((headers) => http.post(
+              Uri.parse('$server/call_decline'),
+              headers: {'Content-Type': 'application/json', ...headers},
+              body: jsonEncode({'caller_id': callerId, 'callee_id': calleeId}),
+            ))
+        .timeout(const Duration(seconds: 10));
   } catch (e) {
     debugPrint('FCM: background call decline failed: $e');
   }

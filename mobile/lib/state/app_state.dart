@@ -208,14 +208,15 @@ class AppState extends ChangeNotifier {
       // the UI so it can show a "Reconnecting…" indicator.
       relay.onReconnectingChanged = (_) => notifyListeners();
       final wsBase = server.replaceFirst('http', 'ws');
-      relay.connectMessageRelay(user, wsBase, onMessage: _onIncoming);
-      relay.connectSignaling(user, wsBase, onSignal: _callManager.handleSignal);
+      relay.connectMessageRelay(user, wsBase, onMessage: _onIncoming, auth: signal.auth);
+      relay.connectSignaling(user, wsBase,
+          onSignal: _callManager.handleSignal, auth: signal.auth);
       _callManager.bind(relay, server);
 
       _db = db;
       _signal = signal;
       _relay = relay;
-      _media = MediaService(server);
+      _media = MediaService(server, auth: signal.auth);
       serverUrl = server;
       this.displayName = displayName.trim();
       await _secureStore.writeKey(_kDisplayName, this.displayName);
@@ -335,11 +336,12 @@ class AppState extends ChangeNotifier {
   Future<void> _registerFcmToken(String userId, String server, String token) async {
     debugPrint('FCM: POST /register_fcm_token for $userId (${token.length} char token)');
     try {
-      final resp = await http.post(
-        Uri.parse('$server/register_fcm_token'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'user_id': userId, 'fcm_token': token}),
-      );
+      Future<http.Response> post(Map<String, String> headers) => http.post(
+            Uri.parse('$server/register_fcm_token'),
+            headers: {'Content-Type': 'application/json', ...headers},
+            body: jsonEncode({'user_id': userId, 'fcm_token': token}),
+          );
+      final resp = await (_signal?.auth.send(post) ?? post(const {}));
       if (resp.statusCode == 200) {
         debugPrint('FCM: /register_fcm_token succeeded: ${resp.body}');
       } else {
@@ -421,10 +423,11 @@ class AppState extends ChangeNotifier {
 
     final wsBase = serverUrl.replaceFirst('http', 'ws');
     if (needsMessageReconnect) {
-      relay.connectMessageRelay(uid, wsBase, onMessage: _onIncoming);
+      relay.connectMessageRelay(uid, wsBase, onMessage: _onIncoming, auth: _signal?.auth);
     }
     if (needsSignalingReconnect) {
-      relay.connectSignaling(uid, wsBase, onSignal: _callManager.handleSignal);
+      relay.connectSignaling(uid, wsBase,
+          onSignal: _callManager.handleSignal, auth: _signal?.auth);
     }
     // CallManager only holds a reference to the RelayClient, not the
     // individual sockets, so it's already pointed at the right object —
@@ -877,9 +880,9 @@ class AppState extends ChangeNotifier {
     }
 
     try {
-      final resp = await http.put(
+      Future<http.Response> put(Map<String, String> headers) => http.put(
         Uri.parse('$server/profile/$uid'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...headers},
         body: jsonEncode({
           'display_name': profile.displayName,
           'bio_status': profile.bio,
@@ -888,6 +891,7 @@ class AppState extends ChangeNotifier {
           'photo_nonce': photoNonceB64,
         }),
       );
+      final resp = await (_signal?.auth.send(put) ?? put(const {}));
       debugPrint('AppState._pushProfileToBackend: PUT /profile/$uid -> '
           'HTTP ${resp.statusCode}');
     } catch (e) {

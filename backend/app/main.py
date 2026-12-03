@@ -34,7 +34,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import fcm, redis_client
+from . import auth, fcm, redis_client
 from .db import async_session, get_session, init_db
 from .models import FcmToken, Media, OfflineMessage, OneTimePrekey, User, UserProfile
 from .redis_client import RedisRateLimiter
@@ -224,6 +224,31 @@ MEDIA_TTL = timedelta(days=30)
 MEDIA_SWEEP_INTERVAL = timedelta(hours=6)
 
 
+# Higher cap than other limiters: every app start and reconnect after an
+# expired token spends one challenge + one session request.
+auth_limiter = RedisRateLimiter("auth", max_requests=120)
+
+
+async def _require_owner(session: AsyncSession, user_id: str, request: Request) -> None:
+    """403/401 unless the caller may act as [user_id] — see auth.py."""
+    try:
+        await auth.check(session, user_id, request.headers.get("authorization"))
+    except auth.AuthError as e:
+        raise HTTPException(e.status, e.detail) from None
+
+
+async def _websocket_allowed(websocket: WebSocket, user_id: str) -> bool:
+    """Same check for a socket, BEFORE accepting it. Closes it if refused."""
+    try:
+        async with async_session() as session:
+            await auth.check(session, user_id, websocket.headers.get("authorization"))
+        return True
+    except auth.AuthError as e:
+        logger.info("websocket refused: user=%s (%s)", user_id, e.detail)
+        await websocket.close(code=4401)
+        return False
+
+
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
@@ -289,6 +314,51 @@ async def health():
     return {"status": "ok"}
 
 
+class ChallengeIn(BaseModel):
+    user_id: str
+
+
+class SessionIn(BaseModel):
+    user_id: str
+    public_key: str  # base64 Ed25519 public key
+    nonce: str
+    signature: str  # base64
+
+
+@app.post("/auth/challenge")
+async def auth_challenge(
+    body: ChallengeIn, request: Request, session: AsyncSession = Depends(get_session)
+):
+    if not await auth_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+    return {"nonce": await auth.create_challenge(session, body.user_id)}
+
+
+@app.post("/auth/session")
+async def auth_session(
+    body: SessionIn, request: Request, session: AsyncSession = Depends(get_session)
+):
+    if not await auth_limiter.allow(_client_ip(request)):
+        raise HTTPException(429, "Rate limit exceeded — try again later")
+    try:
+        token, newly_claimed = await auth.create_session(
+            session, body.user_id, body.public_key, body.nonce, body.signature
+        )
+    except auth.AuthError as e:
+        raise HTTPException(e.status, e.detail) from None
+    if newly_claimed:
+        # Any socket opened for this id before it had an owner was never
+        # authenticated: drop it now rather than when it next disconnects.
+        for key in (body.user_id, f"call:{body.user_id}"):
+            stale = connected_devices.pop(key, None)
+            if stale is not None:
+                try:
+                    await stale.close(code=4401)
+                except Exception:
+                    pass  # already gone
+    return {"token": token, "expires_in": int(auth.SESSION_TTL.total_seconds())}
+
+
 @app.post("/register_keys")
 async def register_keys(
     bundle: PrekeyBundle, request: Request, session: AsyncSession = Depends(get_session)
@@ -301,6 +371,7 @@ async def register_keys(
     prekey pool, matching the original in-memory behavior exactly."""
     if not await register_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, bundle.user_id, request)
 
     user_fields = dict(
         identity_key=bundle.identity_key,
@@ -425,6 +496,7 @@ async def register_fcm_token(
     """
     if not await fcm_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, body.user_id, request)
 
     logger.info(
         "register_fcm_token: received user_id=%s token_len=%d",
@@ -448,7 +520,9 @@ call_decline_limiter = RedisRateLimiter("call_decline", max_requests=30)
 
 
 @app.post("/call_decline")
-async def call_decline(body: CallDeclineIn, request: Request):
+async def call_decline(
+    body: CallDeclineIn, request: Request, session: AsyncSession = Depends(get_session)
+):
     """v1.1: lets the callee's device tell the caller "no" without a live
     /ws/signaling connection open — the one thing a background FCM
     notification-action tap (see push_notification_service.dart's
@@ -469,6 +543,7 @@ async def call_decline(body: CallDeclineIn, request: Request):
     """
     if not await call_decline_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, body.callee_id, request)
 
     # Don't leave a queued offer around for a call the callee just
     # explicitly declined — otherwise reconnecting shortly after would
@@ -505,6 +580,7 @@ async def test_notification(
     that user's phone with test pushes."""
     if not await test_notification_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, body.user_id, request)
 
     token_row = await session.get(FcmToken, body.user_id)
     if token_row is None:
@@ -563,14 +639,11 @@ async def update_profile(
 ):
     """Pushes [user_id]'s current profile — called whenever the mobile
     app's own profile is edited (AppState.setSelfProfile). See
-    ProfileUpdateIn's docstring for the full-replace semantics and
-    UserProfile's docstring for why this endpoint has no ownership check
-    at all: anyone who knows [user_id] can overwrite their profile. A
-    real gap, consistent with this backend's existing no-auth model
-    everywhere else (see /register_keys), not something this endpoint
-    introduces on its own."""
+    ProfileUpdateIn's docstring for the full-replace semantics. Writing
+    requires owning [user_id] (see auth.py); reading stays public."""
     if not await profile_put_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, user_id, request)
 
     fields = dict(
         display_name=body.display_name,
@@ -659,6 +732,7 @@ async def media_upload(
     story."""
     if not await media_upload_limiter.allow(_client_ip(request)):
         raise HTTPException(429, "Rate limit exceeded — try again later")
+    await _require_owner(session, sender_id, request)
     if media_type not in _ALLOWED_MEDIA_TYPES:
         raise HTTPException(400, f"media_type must be one of {sorted(_ALLOWED_MEDIA_TYPES)}")
 
@@ -751,6 +825,8 @@ async def message_relay(websocket: WebSocket, user_id: str):
     group message would tap-route to a bogus 1:1 chat with whichever
     member happened to send it — see fcm.py's send_notification
     docstring."""
+    if not await _websocket_allowed(websocket, user_id):
+        return
     await websocket.accept()
     connected_devices[user_id] = websocket
     logger.info("relay connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
@@ -894,6 +970,8 @@ async def call_signaling(websocket: WebSocket, user_id: str):
     'answer'/'ice'/'hangup' to an offline recipient are still dropped,
     not queued — meaningless without a call already in progress for them
     to belong to."""
+    if not await _websocket_allowed(websocket, user_id):
+        return
     await websocket.accept()
     connected_devices[f"call:{user_id}"] = websocket
     logger.info("signaling connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
@@ -917,7 +995,7 @@ async def call_signaling(websocket: WebSocket, user_id: str):
                 data.get("type"), user_id, data.get("to"), recipient_ws is not None,
             )
             if recipient_ws:
-                await recipient_ws.send_json({"from": user_id, **data})
+                await recipient_ws.send_json({**data, "from": user_id})
                 logger.info(
                     "signaling forward: delivered type=%s from=%s to=%s",
                     data.get("type"), user_id, data.get("to"),
@@ -932,7 +1010,7 @@ async def call_signaling(websocket: WebSocket, user_id: str):
                 # gets the call), it just won't proactively wake them.
                 recipient_id = data["to"]
                 await redis_client.queue_call_offer(
-                    recipient_id, json.dumps({"from": user_id, **data})
+                    recipient_id, json.dumps({**data, "from": user_id})
                 )
                 async with async_session() as session:
                     fcm_token_row = await session.get(FcmToken, recipient_id)

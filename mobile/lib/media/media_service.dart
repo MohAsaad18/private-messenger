@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../network/auth_client.dart';
+
 /// Feature B: encrypts attachments with a fresh per-file AES-256-GCM key
 /// and moves the ciphertext through the backend's /media/upload +
 /// /media/{id} endpoints — NOT through SignalService.encrypt/decrypt
@@ -24,9 +26,12 @@ import 'package:path_provider/path_provider.dart';
 /// WireKind.media payload (see wire_payload.dart). The backend never sees
 /// plaintext or the key either way — this is still fully end-to-end.
 class MediaService {
-  MediaService(this.serverUrl);
+  MediaService(this.serverUrl, {this.auth});
 
   final String serverUrl;
+
+  /// Required by servers that enforce ownership of `sender_id` on upload.
+  final AuthClient? auth;
 
   static final _aesGcm = AesGcm.with256bits();
 
@@ -91,16 +96,21 @@ class MediaService {
 
     final encrypted = await encryptForUpload(bytes);
 
-    final uri = Uri.parse('$serverUrl/media/upload');
-    final request = http.MultipartRequest('POST', uri)
-      ..fields['sender_id'] = senderId
-      ..fields['recipient_id'] = recipientId
-      ..fields['media_type'] = mediaType
-      ..fields['file_name'] = fileName
-      ..files.add(http.MultipartFile.fromBytes('file', encrypted.bytes, filename: fileName));
+    // A MultipartRequest can only be sent once, so a retry rebuilds it.
+    Future<http.Response> upload(Map<String, String> headers) async {
+      final request =
+          http.MultipartRequest('POST', Uri.parse('$serverUrl/media/upload'))
+            ..headers.addAll(headers)
+            ..fields['sender_id'] = senderId
+            ..fields['recipient_id'] = recipientId
+            ..fields['media_type'] = mediaType
+            ..fields['file_name'] = fileName
+            ..files.add(http.MultipartFile.fromBytes('file', encrypted.bytes,
+                filename: fileName));
+      return http.Response.fromStream(await request.send());
+    }
 
-    final streamed = await request.send();
-    final resp = await http.Response.fromStream(streamed);
+    final resp = await (auth?.send(upload) ?? upload(const {}));
     if (resp.statusCode != 200) {
       throw MediaServiceException('media upload failed: HTTP ${resp.statusCode} ${resp.body}');
     }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 
+import '../network/auth_client.dart';
 import '../storage/protocol_storage.dart';
 import '../storage/secure_store.dart';
 import 'persistent_stores.dart';
@@ -35,6 +36,11 @@ class SignalService {
   /// Base HTTP URL of the relay, e.g. http://10.0.2.2:8765 from the
   /// Android emulator (10.0.2.2 = host machine's localhost).
   final String serverUrl;
+
+  /// Proves we own [userId] to the relay. Shared by everything that talks
+  /// to the server as this user; usable once [initialize] has run.
+  late final AuthClient auth =
+      AuthClient(serverUrl: serverUrl, userId: userId, secureStore: _secureStore);
 
   /// v1 is single-device (multi-device deferred to v2 per architecture.md).
   static const int deviceId = 1;
@@ -133,11 +139,11 @@ class SignalService {
       ],
     });
 
-    final resp = await http.post(
-      Uri.parse('$serverUrl/register_keys'),
-      headers: {'Content-Type': 'application/json'},
-      body: body,
-    );
+    final resp = await auth.send((headers) => http.post(
+          Uri.parse('$serverUrl/register_keys'),
+          headers: {'Content-Type': 'application/json', ...headers},
+          body: body,
+        ));
     if (resp.statusCode != 200) {
       throw SignalServiceException(
           'register_keys failed: HTTP ${resp.statusCode} ${resp.body}');

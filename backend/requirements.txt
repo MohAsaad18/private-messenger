@@ -24,3 +24,5 @@ firebase-admin==6.5.0
 # Feature B: required by FastAPI's Form()/File() (media_upload's
 # multipart request parsing) — FastAPI doesn't bundle this itself.
 python-multipart==0.0.20
+# Ed25519 signature verification for device authentication (auth.py).
+cryptography>=42,<50

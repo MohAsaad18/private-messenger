@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'auth_client.dart';
 
 /// One WebSocket's connect -> listen -> auto-reconnect lifecycle. Exists
 /// so [RelayClient] doesn't duplicate this once for the message socket
@@ -20,6 +23,16 @@ class _ManagedSocket {
 
   Uri Function()? _uriBuilder;
   void Function(String raw)? _onData;
+  AuthClient? _auth;
+
+  /// True while auth headers are being fetched, before a channel exists.
+  /// Frames sent in that window wait in [_outbox] instead of being lost.
+  bool _opening = false;
+  final List<String> _outbox = [];
+
+  /// Bumped on every connect/dispose so a slow sign-in that finishes late
+  /// can't open a socket nobody wants any more.
+  int _generation = 0;
 
   /// Fires whenever [isReconnecting] changes.
   void Function(bool isReconnecting)? onReconnectingChanged;
@@ -30,12 +43,16 @@ class _ManagedSocket {
   bool _manuallyDisconnected = false;
   bool _reconnecting = false;
 
-  bool get isConnected => _channel != null;
+  bool get isConnected => _channel != null || _opening;
   bool get isReconnecting => _reconnecting;
 
-  void connect(Uri Function() uriBuilder, void Function(String raw) onData) {
+  void connect(Uri Function() uriBuilder, void Function(String raw) onData,
+      {AuthClient? auth}) {
     _uriBuilder = uriBuilder;
     _onData = onData;
+    _auth = auth;
+    _generation++;
+    _opening = false;
     _manuallyDisconnected = false;
     _retryTimer?.cancel();
     _retryTimer = null;
@@ -45,7 +62,28 @@ class _ManagedSocket {
   }
 
   void _open() {
-    final socket = WebSocketChannel.connect(_uriBuilder!());
+    final auth = _auth;
+    if (auth == null) {
+      _attach(WebSocketChannel.connect(_uriBuilder!()));
+      return;
+    }
+    final generation = _generation;
+    _opening = true;
+    unawaited(auth.headers().then(
+      (headers) {
+        if (generation != _generation) return;
+        _opening = false;
+        _attach(IOWebSocketChannel.connect(_uriBuilder!(), headers: headers));
+      },
+      onError: (_) {
+        if (generation != _generation) return;
+        _opening = false;
+        _scheduleRetry();
+      },
+    ));
+  }
+
+  void _attach(WebSocketChannel socket) {
     _channel = socket;
     // Resets the backoff only once the connection is actually confirmed
     // (not just attempted) — a retry that itself fails immediately must
@@ -59,13 +97,19 @@ class _ManagedSocket {
           _setReconnecting(false);
         }
       },
-      onError: (_) {}, // onDone/onError below schedules the retry.
+      // The handshake may have been refused for an expired session, so
+      // sign in afresh next time. onDone/onError below schedules it.
+      onError: (_) => _auth?.invalidate(),
     ));
     socket.stream.listen(
       (raw) => _onData?.call(raw as String),
       onDone: () => _handleDown(socket),
       onError: (_) => _handleDown(socket),
     );
+    for (final frame in _outbox) {
+      socket.sink.add(frame);
+    }
+    _outbox.clear();
   }
 
   void _handleDown(WebSocketChannel socket) {
@@ -74,7 +118,13 @@ class _ManagedSocket {
     // connected_devices — see main.py's WebSocketDisconnect handlers).
     if (!identical(_channel, socket)) return;
     _channel = null;
+    // 4401: the server dropped us for lack of a valid session.
+    if (socket.closeCode == 4401) _auth?.invalidate();
     if (_manuallyDisconnected) return;
+    _scheduleRetry();
+  }
+
+  void _scheduleRetry() {
     _setReconnecting(true);
     _retryTimer = Timer(_backoff, () {
       _retryTimer = null;
@@ -89,10 +139,19 @@ class _ManagedSocket {
     onReconnectingChanged?.call(value);
   }
 
-  void send(String data) => _channel?.sink.add(data);
+  void send(String data) {
+    if (_opening) {
+      _outbox.add(data);
+    } else {
+      _channel?.sink.add(data);
+    }
+  }
 
   void dispose() {
     _manuallyDisconnected = true;
+    _generation++;
+    _opening = false;
+    _outbox.clear();
     _retryTimer?.cancel();
     _retryTimer = null;
     _setReconnecting(false);
@@ -144,6 +203,7 @@ class RelayClient {
     String userId,
     String baseWsUrl, {
     void Function(String fromUserId, String ciphertext)? onMessage,
+    AuthClient? auth,
   }) {
     _message.connect(
       () => Uri.parse('$baseWsUrl/ws/relay/$userId'),
@@ -151,6 +211,7 @@ class RelayClient {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         onMessage?.call(data['from'] as String, data['ciphertext'] as String);
       },
+      auth: auth,
     );
   }
 
@@ -161,6 +222,7 @@ class RelayClient {
     String baseWsUrl, {
     void Function(String fromUserId, String type, Map<String, dynamic> payload)?
         onSignal,
+    AuthClient? auth,
   }) {
     _signaling.connect(
       () => Uri.parse('$baseWsUrl/ws/signaling/$userId'),
@@ -172,6 +234,7 @@ class RelayClient {
           (data['payload'] as Map<String, dynamic>?) ?? const {},
         );
       },
+      auth: auth,
     );
   }
 

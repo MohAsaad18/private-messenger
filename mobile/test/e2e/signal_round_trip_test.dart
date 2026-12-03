@@ -23,6 +23,7 @@ import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart'
     show CiphertextMessage;
 
 import 'package:private_messenger/crypto/signal_service.dart';
+import 'package:private_messenger/network/auth_client.dart';
 import 'package:private_messenger/network/relay_client.dart';
 import 'package:private_messenger/storage/protocol_storage.dart';
 import 'package:private_messenger/storage/secure_store.dart';
@@ -70,7 +71,8 @@ class TestClient {
     await signal.initialize();
     await signal.uploadPrekeyBundle();
     relay.connectMessageRelay(userId, wsBase,
-        onMessage: (from, ciphertext) => _inbox.add((from, ciphertext)));
+        onMessage: (from, ciphertext) => _inbox.add((from, ciphertext)),
+        auth: signal.auth);
   }
 
   void dispose() {
@@ -171,6 +173,19 @@ void main() {
     expect(await bob.signal.decrypt(alice.userId, ct4), msg3);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  test('a different identity cannot take over a registered user id', () async {
+    final run = DateTime.now().millisecondsSinceEpoch;
+    final owner = TestClient('owner-$run');
+    final impostor = TestClient('owner-$run'); // same id, its own keys
+    addTearDown(owner.dispose);
+    addTearDown(impostor.dispose);
+    await owner.start();
+
+    await impostor.signal.initialize();
+    await expectLater(
+        impostor.signal.uploadPrekeyBundle(), throwsA(isA<AuthException>()));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('offline delivery: queued ciphertext arrives when recipient connects',
       () async {
     final run = DateTime.now().millisecondsSinceEpoch;
@@ -191,7 +206,8 @@ void main() {
     // Give the server a moment to queue, then Bob comes online.
     await Future<void>.delayed(const Duration(milliseconds: 500));
     bob.relay.connectMessageRelay(bob.userId, wsBase,
-        onMessage: (from, ciphertext) => bob._inbox.add((from, ciphertext)));
+        onMessage: (from, ciphertext) => bob._inbox.add((from, ciphertext)),
+        auth: bob.signal.auth);
 
     final (from, ct) = await bob.inbox.next();
     expect(from, alice.userId);
@@ -227,7 +243,8 @@ void main() {
     addTearDown(alice2.dispose);
     await alice2.signal.initialize();
     alice2.relay.connectMessageRelay(alice2.userId, wsBase,
-        onMessage: (from, ciphertext) => alice2._inbox.add((from, ciphertext)));
+        onMessage: (from, ciphertext) => alice2._inbox.add((from, ciphertext)),
+        auth: alice2.signal.auth);
     // connectMessageRelay doesn't await the socket actually being open
     // (WebSocketChannel.connect() returns immediately, connects lazily) —
     // give the server a moment to accept and register it before Bob
@@ -295,7 +312,8 @@ void main() {
     // Bob returns to the foreground: the same redial
     // AppState.ensureConnected performs.
     bob.relay.connectMessageRelay(bob.userId, wsBase,
-        onMessage: (from, ciphertext) => bob._inbox.add((from, ciphertext)));
+        onMessage: (from, ciphertext) => bob._inbox.add((from, ciphertext)),
+        auth: bob.signal.auth);
     expect(bob.relay.isMessageRelayConnected, isTrue);
 
     final (from, ct) = await bob.inbox.next();
