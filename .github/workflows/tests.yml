@@ -1,0 +1,104 @@
+# Runs every test against a real server with Postgres and Redis, so nobody
+# needs Docker on their own machine to check a change.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway database that only exists for this run.
+          POSTGRES_PASSWORD: localdev
+          POSTGRES_DB: private_messenger
+        ports: ["5434:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-retries 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+
+      - name: Server never logs the Firebase credential
+        working-directory: backend
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: '{"type":"service_account","private_key_id":"SECRETMARKER"'
+        run: |
+          python -c "import app.main, app.fcm; app.fcm._get_app()" > fcm.log 2>&1
+          if grep -q SECRETMARKER fcm.log; then
+            echo "::error::credential text appeared in the log"; exit 1
+          fi
+
+      - name: Start servers
+        working-directory: backend
+        run: |
+          # 8765: normal mode. 8766: every request must be authenticated.
+          nohup uvicorn app.main:app --host 127.0.0.1 --port 8765 > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -m 1 http://127.0.0.1:8765/health && break; sleep 1; done
+          AUTH_REQUIRED=true nohup uvicorn app.main:app --host 127.0.0.1 --port 8766 > server-auth.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -m 1 http://127.0.0.1:8766/health && break; sleep 1; done
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: mobile
+      - run: flutter analyze
+        working-directory: mobile
+      - run: flutter test
+        working-directory: mobile
+
+      # Each failing check is repeated as an annotation, which is readable
+      # from the run's summary page without opening the full log.
+      - name: Server tests
+        working-directory: backend
+        run: |
+          failed=0
+          run() {
+            echo "=== $*"
+            if ! "$@" > test.log 2>&1; then
+              failed=1
+              { grep FAIL test.log || tail -5 test.log; } | head -8 |
+                while IFS= read -r line; do echo "::error::$*: $line"; done
+            fi
+            cat test.log
+          }
+          run python test_auth.py
+          RELAY_HTTP=http://127.0.0.1:8766 RELAY_WS=ws://127.0.0.1:8766 run python test_auth.py --required
+          run python test_call_signaling.py
+          run python test_call_queue.py
+          run python test_relay.py   # last: it exhausts the rate limits
+          if grep -q Traceback server.log server-auth.log; then
+            echo "::error::the server logged a traceback"; failed=1
+          fi
+          exit $failed
+
+      - name: Server log
+        if: failure()
+        working-directory: backend
+        run: tail -n 100 server.log server-auth.log
