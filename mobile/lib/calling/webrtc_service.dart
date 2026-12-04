@@ -33,6 +33,20 @@ import '../debug_log.dart';
 /// callbacks and takes it IN via method calls. CallManager (lib/state/
 /// call_manager.dart) is what actually talks to RelayClient.
 class WebRTCService {
+  /// The two native entry points are injectable so call setup ordering can
+  /// be tested without a device (see test/call_flow_test.dart).
+  WebRTCService({
+    Future<RTCPeerConnection> Function(Map<String, dynamic> configuration)?
+        peerConnectionFactory,
+    Future<MediaStream> Function(Map<String, dynamic> constraints)? mediaFactory,
+  })  : _newPeerConnection =
+            peerConnectionFactory ?? ((config) => createPeerConnection(config)),
+        _getUserMedia =
+            mediaFactory ?? ((constraints) => mediaDevices.getUserMedia(constraints));
+
+  final Future<RTCPeerConnection> Function(Map<String, dynamic>) _newPeerConnection;
+  final Future<MediaStream> Function(Map<String, dynamic>) _getUserMedia;
+
   static const _stunServers = [
     {
       'urls': [
@@ -200,7 +214,7 @@ class WebRTCService {
 
   Future<void> _createPeerConnection() async {
     final iceServers = await buildIceServers();
-    final pc = await createPeerConnection({'iceServers': iceServers});
+    final pc = await _newPeerConnection({'iceServers': iceServers});
     pc.onIceCandidate = (candidate) {
       // The trailing empty candidate (end-of-candidates marker) has a null
       // `candidate` field — nothing useful to relay.
@@ -231,11 +245,11 @@ class WebRTCService {
     pc.onIceGatheringState = (state) => DebugLog.log('WebRTC: ICE gathering state -> $state');
     _pc = pc;
     _remoteDescriptionSet = false;
-    _pendingRemoteCandidates.clear();
-    _localRelaySeen = false;
-    _remoteRelaySeen = false;
+    // _pendingRemoteCandidates is deliberately NOT cleared here: on the
+    // callee it already holds the candidates that arrived while ringing,
+    // and the caller does not send them again. [hangUp] clears it.
 
-    _localStream = await mediaDevices.getUserMedia(_mediaConstraints);
+    _localStream = await _getUserMedia(_mediaConstraints);
     for (final track in _localStream!.getAudioTracks()) {
       await pc.addTrack(track, _localStream!);
     }
@@ -290,10 +304,11 @@ class WebRTCService {
     await _pc!.setRemoteDescription(
         RTCSessionDescription(sdp['sdp'] as String, sdp['type'] as String));
     _remoteDescriptionSet = true;
-    for (final candidate in _pendingRemoteCandidates) {
-      await _pc!.addCandidate(candidate);
-    }
+    final pending = List<RTCIceCandidate>.of(_pendingRemoteCandidates);
     _pendingRemoteCandidates.clear();
+    for (final candidate in pending) {
+      await _pc?.addCandidate(candidate);
+    }
   }
 
   /// ICE candidates can arrive before the remote description is set (e.g.
@@ -337,6 +352,8 @@ class WebRTCService {
     _localStream = null;
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
+    _localRelaySeen = false;
+    _remoteRelaySeen = false;
 
     for (final track in stream?.getTracks() ?? const <MediaStreamTrack>[]) {
       await track.stop();

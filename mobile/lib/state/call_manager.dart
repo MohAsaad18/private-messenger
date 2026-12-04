@@ -50,7 +50,19 @@ class CallManager extends ChangeNotifier {
   /// if an offer from a DIFFERENT peer arrives first — a stale arm from
   /// an earlier notification must never hijack an unrelated later call).
   String? _autoAcceptPeer;
-  void armAutoAccept(String peer) => _autoAcceptPeer = peer;
+  void armAutoAccept(String peer) {
+    // The offer may have beaten the tap's handling: answer it now.
+    if (status == CallStatus.incomingRinging && peerId == peer) {
+      unawaited(acceptCall());
+      return;
+    }
+    _autoAcceptPeer = peer;
+    _autoAcceptUntil = DateTime.now().add(const Duration(seconds: 60));
+  }
+
+  /// An arm older than this belongs to a call that never arrived, and must
+  /// not silently answer a later one.
+  DateTime? _autoAcceptUntil;
 
   DateTime? _connectedAt;
   Timer? _ticker;
@@ -155,7 +167,7 @@ class CallManager extends ChangeNotifier {
         // later, unrelated call.
         final autoAccept = _autoAcceptPeer;
         _autoAcceptPeer = null;
-        if (autoAccept == from) {
+        if (autoAccept == from && DateTime.now().isBefore(_autoAcceptUntil!)) {
           unawaited(acceptCall());
         }
       case 'answer':

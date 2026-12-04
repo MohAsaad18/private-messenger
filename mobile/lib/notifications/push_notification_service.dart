@@ -89,6 +89,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
         fullScreenIntent: true,
         ongoing: true,
         autoCancel: false,
+        // A caller who gives up sends this device nothing, so the
+        // notification expires with the queued call (see the server's
+        // queue_call_offer) instead of staying up forever.
+        timeoutAfter: 45000,
         playSound: true,
         enableVibration: true,
         vibrationPattern: Int64List.fromList([0, 1000, 500, 1000, 500, 1000]),

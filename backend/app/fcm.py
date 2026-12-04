@@ -57,16 +57,7 @@ def _get_app():
     crash the caller. Only ever attempts init once per process — a
     bad/missing config doesn't get retried on every message.
 
-    TODO(diagnostic, remove once "unset/invalid" is confirmed fixed): the
-    print()s below are deliberately in addition to the existing logger
-    calls, not a replacement — print() goes straight to stdout with zero
-    dependency on logging config, so it stays informative even if the
-    logger setup above were somehow the thing that's broken. This is the
-    ONE place the SDK actually gets initialized — see this file's other
-    TODO in send_notification's docstring history for why a second,
-    independent `firebase_admin.initialize_app()` call (e.g. one added
-    directly in main.py) would raise "The default Firebase app already
-    exists" the moment both code paths ran in the same process.
+    Never logs any part of the credential itself.
     """
     global _app, _init_attempted
     if _app is not None or _init_attempted:
@@ -74,39 +65,21 @@ def _get_app():
     _init_attempted = True
 
     b64 = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON_B64")
-    if b64:
-        try:
+    # Failures log only the exception TYPE: messages from these parsers can
+    # echo pieces of the input, which here is a private credential.
+    try:
+        if b64:
             raw = base64.b64decode(b64).decode("utf-8")
-        except Exception as e:
-            print(f"DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON_B64 "
-                  f"base64-decode failed: {type(e).__name__}: {e}")
-            logger.warning("Firebase Admin SDK init failed (bad base64), push notifications disabled: %s", e)
-            return None
-        print(f"DEBUG: fcm._get_app(): decoded FIREBASE_SERVICE_ACCOUNT_JSON_B64, "
-              f"length={len(raw)}, first 100 chars: {raw[:100]!r}")
-    else:
-        raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
-        if not raw:
-            print("DEBUG: fcm._get_app(): neither FIREBASE_SERVICE_ACCOUNT_JSON_B64 nor "
-                  "FIREBASE_SERVICE_ACCOUNT_JSON is set in this process's environment")
-            return None
-        print(f"DEBUG: fcm._get_app(): FIREBASE_SERVICE_ACCOUNT_JSON length={len(raw)}, "
-              f"first 100 chars: {raw[:100]!r}")
-    try:
-        parsed = json.loads(raw)
-        print(f"DEBUG: fcm._get_app(): JSON parses OK, keys={list(parsed.keys())}")
-    except json.JSONDecodeError as e:
-        print(f"DEBUG: fcm._get_app(): JSON parse failed: {e}")
-        logger.warning("Firebase Admin SDK init failed (bad JSON), push notifications disabled: %s", e)
-        return None
-    try:
-        cred = credentials.Certificate(parsed)
-        _app = firebase_admin.initialize_app(cred)
-        print("DEBUG: fcm._get_app(): Firebase initialized successfully")
+        else:
+            raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+            if not raw:
+                logger.info("Firebase not configured, push notifications disabled")
+                return None
+        _app = firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
         logger.info("Firebase Admin SDK initialized — push notifications enabled")
     except Exception as e:
-        print(f"DEBUG: fcm._get_app(): Firebase init failed: {type(e).__name__}: {e}")
-        logger.warning("Firebase Admin SDK init failed, push notifications disabled: %s", e)
+        logger.warning("Firebase Admin SDK init failed (%s), push notifications disabled",
+                       type(e).__name__)
     return _app
 
 

@@ -12,6 +12,7 @@ import '../config.dart';
 import '../crypto/key_backup.dart';
 import '../crypto/signal_service.dart';
 import '../media/media_service.dart';
+import '../messaging/group_policy.dart';
 import '../messaging/wire_payload.dart';
 import '../network/relay_client.dart';
 import '../notifications/push_notification_service.dart';
@@ -386,6 +387,9 @@ class AppState extends ChangeNotifier {
   /// actually arrives.
   Future<void> handleIncomingCallNotificationTap(String peer,
       {required bool autoAccept}) async {
+    // Arm BEFORE connecting: connecting is what delivers the queued offer,
+    // which can arrive before connect() returns.
+    if (autoAccept) _callManager.armAutoAccept(peer);
     if (!connected) {
       final (name, server) = await savedSettings();
       if (server == null) return; // never connected on this device
@@ -397,7 +401,6 @@ class AppState extends ChangeNotifier {
     } else {
       unawaited(ensureConnected());
     }
-    if (autoAccept) _callManager.armAutoAccept(peer);
   }
 
   /// Call whenever the app returns to the foreground. There is no push
@@ -555,7 +558,8 @@ class AppState extends ChangeNotifier {
   /// found here is ignored rather than acted on.
   Future<void> _onIncomingGroupMessage(LocalDatabase db, SignalService signal,
       String groupId, String from, String ciphertext) async {
-    if (!db.isGroup(groupId)) return; // unknown group — nothing useful to do
+    // Unknown group, or a sender who isn't (or is no longer) in it.
+    if (!isGroupMember(db, groupId, from)) return;
     try {
       final plaintext = await signal.decryptGroup(groupId, from, ciphertext);
       final payload = WirePayload.decode(plaintext);
@@ -594,8 +598,9 @@ class AppState extends ChangeNotifier {
     final groupId = payload.groupId;
     final keyDist = payload.groupKeyDistB64;
     if (groupId == null || keyDist == null) return;
+    if (!mayApplyGroupInvite(db, from: from, selfId: uid, invite: payload)) return;
     db.createGroup(groupId,
-        name: payload.groupName ?? '', adminId: payload.adminId ?? from,
+        name: payload.groupName ?? '', adminId: from,
         memberIds: payload.memberIds);
     for (final member in payload.memberIds) {
       db.addContact(member);
@@ -669,7 +674,7 @@ class AppState extends ChangeNotifier {
   Future<void> _handleGroupLeft(LocalDatabase db, SignalService signal,
       String uid, String from, WirePayload payload) async {
     final groupId = payload.groupId;
-    if (groupId == null || !db.isGroup(groupId)) return;
+    if (groupId == null || !isGroupMember(db, groupId, from)) return;
     db.removeGroupMember(groupId, from);
     await _rotateAndRedistributeGroupKey(db, signal, uid, groupId);
   }

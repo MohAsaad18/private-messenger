@@ -109,8 +109,9 @@ section.
   [SECURITY.md](SECURITY.md#known-limitations).
 - **No multi-device support** — one identity lives on one device at a
   time.
-- **Android only** — no iOS build yet; the codebase is Flutter, so a
-  port is feasible but untested.
+- **iOS is experimental** — it builds on GitHub's macOS runners but is
+  unsigned, untested on a physical iPhone, and has no push notifications.
+  See [docs/IOS.md](docs/IOS.md).
 - **Gradle KGP warning on build** — cosmetic only (doesn't fail the
   build), root-caused and tracked in
   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#tracked-issues).

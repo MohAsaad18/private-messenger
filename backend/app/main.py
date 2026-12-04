@@ -13,7 +13,6 @@ Procfile/railway.toml, not this file). See README's "Production
 deployment" and "Feature A" sections for the full guides.
 """
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -83,40 +82,6 @@ _load_from_infra_env(
     "METERED_API_KEY", "METERED_DOMAIN",
     "FIREBASE_SERVICE_ACCOUNT_JSON_B64", "FIREBASE_SERVICE_ACCOUNT_JSON",
 )
-
-# TODO(diagnostic, remove once "FIREBASE_SERVICE_ACCOUNT_JSON shows as
-# unset/invalid" is confirmed fixed): inspects the raw env var directly,
-# independent of fcm.py's own init path — this never touches
-# firebase_admin itself (just os.getenv + json.loads/base64), so it
-# can't conflict with or duplicate fcm._get_app()'s actual
-# initialize_app() call. Runs once at process startup (every Railway
-# deploy/restart), not gated behind a message ever being sent, so this
-# is visible immediately in `railway logs` without needing to trigger an
-# offline delivery first. Checks _B64 first, same priority as fcm.py —
-# see that module's _get_app() docstring for why _B64 is preferred on
-# Railway (its variable UI was observed mangling raw multiline JSON).
-_firebase_b64_str = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON_B64")
-_firebase_json_str = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON")
-if _firebase_b64_str:
-    print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON_B64 length: {len(_firebase_b64_str)}")
-    try:
-        _decoded_firebase_json = base64.b64decode(_firebase_b64_str).decode("utf-8")
-        print(f"DEBUG: base64-decodes OK, decoded length: {len(_decoded_firebase_json)}")
-        _parsed_firebase_json = json.loads(_decoded_firebase_json)
-        print(f"DEBUG: JSON parses successfully, has keys: {list(_parsed_firebase_json.keys())}")
-    except Exception as e:
-        print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON_B64 decode/parse failed: {type(e).__name__}: {e}")
-elif _firebase_json_str:
-    print(f"DEBUG: FIREBASE_SERVICE_ACCOUNT_JSON length: {len(_firebase_json_str)}")
-    print(f"DEBUG: First 100 chars: {_firebase_json_str[:100]!r}")
-    try:
-        _parsed_firebase_json = json.loads(_firebase_json_str)
-        print(f"DEBUG: JSON parses successfully, has keys: {list(_parsed_firebase_json.keys())}")
-    except json.JSONDecodeError as e:
-        print(f"DEBUG: JSON parse failed: {e}")
-else:
-    print("DEBUG: neither FIREBASE_SERVICE_ACCOUNT_JSON_B64 nor FIREBASE_SERVICE_ACCOUNT_JSON is set")
-
 
 async def _sweep_expired_media() -> None:
     """Deletes Media rows (and their backing files) past `expires_at`,
@@ -259,6 +224,10 @@ def _client_ip(request: Request) -> str:
 # survive a restart or be shared across instances) live in Redis instead
 # (see redis_client.py).
 connected_devices: Dict[str, WebSocket] = {}
+
+# Held while a signaling socket's queued call is being delivered, so that a
+# live candidate can't overtake the queued offer it belongs to.
+call_flush_locks: Dict[str, asyncio.Lock] = {}
 
 
 class OneTimePrekeyIn(BaseModel):
@@ -548,7 +517,7 @@ async def call_decline(
     # Don't leave a queued offer around for a call the callee just
     # explicitly declined — otherwise reconnecting shortly after would
     # surface it again as if it were still ringing.
-    await redis_client.pop_call_offer(body.callee_id)
+    await redis_client.drop_call_offer(body.callee_id, body.caller_id)
 
     caller_ws = connected_devices.get(f"call:{body.caller_id}")
     delivered = False
@@ -967,23 +936,22 @@ async def call_signaling(websocket: WebSocket, user_id: str):
     woken with a high-priority, data-only push
     (fcm.send_call_notification), so their device can reconnect and
     receive it while the caller is still actually ringing.
-    'answer'/'ice'/'hangup' to an offline recipient are still dropped,
-    not queued — meaningless without a call already in progress for them
-    to belong to."""
+    The caller's ICE candidates are queued with the offer, and a hangup
+    cancels the queued call."""
     if not await _websocket_allowed(websocket, user_id):
         return
     await websocket.accept()
-    connected_devices[f"call:{user_id}"] = websocket
-    logger.info("signaling connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
-
-    # Flush a call offer queued while this device was offline/
-    # backgrounded — the short TTL on queue_call_offer means this only
-    # ever finds something if the caller is still actively ringing,
-    # never a stale/abandoned call from minutes ago.
-    queued_offer = await redis_client.pop_call_offer(user_id)
-    if queued_offer is not None:
-        await websocket.send_json(json.loads(queued_offer))
-        logger.info("signaling flush: delivered queued offer to=%s", user_id)
+    # Deliver a call queued while this device was offline/backgrounded. The
+    # short TTL means there is only something here if the caller is likely
+    # still ringing.
+    async with call_flush_locks.setdefault(user_id, asyncio.Lock()):
+        connected_devices[f"call:{user_id}"] = websocket
+        logger.info("signaling connect: %s accepted (tracked=%d)", user_id, len(connected_devices))
+        queued = await redis_client.pop_call_signals(user_id)
+        for signal in queued:
+            await websocket.send_json(json.loads(signal))
+        if queued:
+            logger.info("signaling flush: delivered %d queued signal(s) to=%s", len(queued), user_id)
 
     try:
         while True:
@@ -995,7 +963,8 @@ async def call_signaling(websocket: WebSocket, user_id: str):
                 data.get("type"), user_id, data.get("to"), recipient_ws is not None,
             )
             if recipient_ws:
-                await recipient_ws.send_json({**data, "from": user_id})
+                async with call_flush_locks.setdefault(data["to"], asyncio.Lock()):
+                    await recipient_ws.send_json({**data, "from": user_id})
                 logger.info(
                     "signaling forward: delivered type=%s from=%s to=%s",
                     data.get("type"), user_id, data.get("to"),
@@ -1025,10 +994,16 @@ async def call_signaling(websocket: WebSocket, user_id: str):
                         "signaling forward: offer queued to=%s (no FCM token on file)",
                         recipient_id,
                     )
+            elif data.get("type") == "ice" and await redis_client.append_call_candidate(
+                data["to"], user_id, json.dumps({**data, "from": user_id})
+            ):
+                logger.info("signaling forward: queued candidate from=%s to=%s", user_id, data["to"])
             else:
-                # No offline queue for non-offer signals — a signal to an
-                # offline device with no in-progress call is meaningless,
-                # so it's dropped, not stored.
+                if data.get("type") == "hangup":
+                    # The caller gave up before the callee woke.
+                    await redis_client.drop_call_offer(data["to"], user_id)
+                # Anything else to an offline device with no queued call is
+                # meaningless, so it's dropped, not stored.
                 logger.info(
                     "signaling forward: dropped type=%s from=%s to=%s (recipient offline)",
                     data.get("type"), user_id, data.get("to"),

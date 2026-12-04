@@ -12,6 +12,7 @@ no-ops). A Redis outage must never turn into a 500 for a caller — see
 main.py's endpoints, none of which call Redis directly, all of it goes
 through this module.
 """
+import json
 import logging
 import os
 import secrets
@@ -149,45 +150,86 @@ async def is_online(user_id: str) -> bool:
         return False
 
 
-async def queue_call_offer(user_id: str, payload_json: str, ttl_seconds: int = 45) -> None:
-    """v1.1 (call push notifications): a short-lived queue for a single
-    pending call 'offer' signal to a recipient who's offline/backgrounded
-    right now — long enough to cover push-notification latency plus the
-    recipient reconnecting, short enough that a stale offer (the caller
-    already gave up ringing) is never delivered as a phantom incoming
-    call later. Deliberately Redis (TTL-based, self-expiring) rather than
-    a Postgres table like OfflineMessage — a call offer's usefulness has
-    a natural, short expiry that a permanent-until-delivered queue isn't
-    the right shape for. Only ever holds ONE pending offer per user (a
-    second call while one is already queued overwrites it) — matches
-    call_signaling's existing "one call at a time" assumption, same as
-    CallManager's busy/hangup handling on the mobile side.
+# A queued call is one offer plus the ICE candidates its caller sends while
+# the callee is still waking up. Both expire together.
+_MAX_QUEUED_CANDIDATES = 60
 
-    Best-effort like everything else in this module: if Redis is
-    unreachable, the offer simply isn't queued (same as today's
-    drop-when-offline behavior) — see [pop_call_offer]."""
+
+def _offer_key(user_id: str) -> str:
+    return f"callqueue:{user_id}"
+
+
+def _candidates_key(user_id: str) -> str:
+    return f"callqueue_ice:{user_id}"
+
+
+async def _queued_from(r, user_id: str, caller_id: str) -> bool:
+    offer = await r.get(_offer_key(user_id))
+    return offer is not None and json.loads(offer).get("from") == caller_id
+
+
+async def queue_call_offer(user_id: str, payload_json: str, ttl_seconds: int = 45) -> None:
+    """Holds a call 'offer' for a recipient who is offline right now — long
+    enough for a push notification to wake them, short enough that an old
+    call never rings later. One pending call per user; a newer offer
+    replaces the older one and its candidates.
+
+    Best-effort like everything in this module: if Redis is unreachable
+    the call simply isn't queued."""
     try:
-        await get_redis().set(f"callqueue:{user_id}", payload_json, ex=ttl_seconds)
+        async with get_redis().pipeline() as pipe:
+            pipe.delete(_candidates_key(user_id))
+            pipe.set(_offer_key(user_id), payload_json, ex=ttl_seconds)
+            await pipe.execute()
     except Exception as e:
         logger.warning("Redis unreachable for queue_call_offer(%s): %s", user_id, e)
 
 
-async def pop_call_offer(user_id: str) -> str | None:
-    """Retrieves and clears any call offer queued for [user_id] (e.g. on
-    reconnect) — the JSON string originally passed to [queue_call_offer],
-    ready to send straight back over the socket. Returns None if there
-    isn't one (never queued, already delivered, expired, or Redis
-    unreachable)."""
+async def append_call_candidate(user_id: str, caller_id: str, payload_json: str) -> bool:
+    """Adds an ICE candidate to [caller_id]'s queued call. Without these the
+    callee wakes up with an offer but no way to reach the caller."""
     try:
         r = get_redis()
-        key = f"callqueue:{user_id}"
-        payload = await r.get(key)
-        if payload is not None:
-            await r.delete(key)
-        return payload
+        if not await _queued_from(r, user_id, caller_id):
+            return False
+        key = _candidates_key(user_id)
+        if await r.llen(key) >= _MAX_QUEUED_CANDIDATES:
+            return False
+        ttl = max(await r.ttl(_offer_key(user_id)), 1)
+        async with r.pipeline() as pipe:
+            pipe.rpush(key, payload_json)
+            pipe.expire(key, ttl)
+            await pipe.execute()
+        return True
     except Exception as e:
-        logger.warning("Redis unreachable for pop_call_offer(%s): %s", user_id, e)
-        return None
+        logger.warning("Redis unreachable for append_call_candidate(%s): %s", user_id, e)
+        return False
+
+
+async def drop_call_offer(user_id: str, caller_id: str) -> None:
+    """Forgets the queued call if it is [caller_id]'s — they hung up, or it
+    was declined — so it can't ring afterwards."""
+    try:
+        r = get_redis()
+        if await _queued_from(r, user_id, caller_id):
+            await r.delete(_offer_key(user_id), _candidates_key(user_id))
+    except Exception as e:
+        logger.warning("Redis unreachable for drop_call_offer(%s): %s", user_id, e)
+
+
+async def pop_call_signals(user_id: str) -> list[str]:
+    """Takes the queued call for [user_id]: the offer followed by its
+    candidates, in order. Empty if there is none."""
+    try:
+        async with get_redis().pipeline() as pipe:
+            pipe.get(_offer_key(user_id))
+            pipe.lrange(_candidates_key(user_id), 0, -1)
+            pipe.delete(_offer_key(user_id), _candidates_key(user_id))
+            offer, candidates, _ = await pipe.execute()
+        return [offer, *candidates] if offer is not None else []
+    except Exception as e:
+        logger.warning("Redis unreachable for pop_call_signals(%s): %s", user_id, e)
+        return []
 
 
 async def get_last_seen(user_id: str) -> float | None:
